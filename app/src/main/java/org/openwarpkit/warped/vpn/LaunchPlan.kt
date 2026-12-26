@@ -58,8 +58,7 @@ internal fun WarpProfile.plan(
             if (noise != Noise.MANUAL) option("--noize", noise.name.lowercase())
             add("--no-profile-retry")
             add(
-                if (reconnect && endpoint.isBlank()) "--quick-reconnect"
-                else "--no-quick-reconnect",
+                if (reconnect && mayReuseGateway) "--quick-reconnect" else "--no-quick-reconnect",
             )
             if (endpoint.isNotEmpty()) {
                 val key =

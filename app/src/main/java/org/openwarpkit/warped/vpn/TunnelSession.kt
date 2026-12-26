@@ -58,17 +58,18 @@ internal class TunnelSession(
         }
         val directory = File(base, profile.id)
         check(directory.isDirectory || directory.mkdirs())
+        val history = GatewayHistory(directory, profile)
         var retry = false
         while (true) {
             currentCoroutineContext().ensureActive()
             report(VpnStatus(profile.id, if (retry) Phase.RECONNECTING else Phase.STARTING))
-            attempt(directory, retry)
+            attempt(directory, history)
             retry = true
             delay(1_000)
         }
     }
 
-    private suspend fun attempt(directory: File, retry: Boolean) {
+    private suspend fun attempt(directory: File, history: GatewayHistory) {
         var handle: Long? = null
         var forwarding = false
         var proxyActive = false
@@ -82,7 +83,7 @@ internal class TunnelSession(
 
             val loopback = InetAddress.getByName("127.0.0.1")
             val port = ServerSocket(0, 1, loopback).use { it.localPort }
-            val plan = profile.plan(port, directory, libraries, url, reconnect = retry)
+            val plan = profile.plan(port, directory, libraries, url, reconnect = history.begin())
             handle = engine.start(plan.arguments, plan.manual)
             val started = TimeSource.Monotonic.markNow()
             while (true) {
@@ -107,6 +108,7 @@ internal class TunnelSession(
                         if (!forwarding) {
                             bridge.forward(port)
                             forwarding = true
+                            history.connected()
                         }
                         val (sent, received) = bridge.counters()
                         report(VpnStatus(profile.id, Phase.CONNECTED, sent, received))
