@@ -19,20 +19,31 @@ val coreSource =
 val buildNative =
     providers.gradleProperty("warpedNative").orNull?.toBooleanStrict()
         ?: coreSource.resolve("aether/Cargo.toml").isFile
+val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+val offline = gradle.startParameter.isOffline
 
 val prepareWarpedCore =
     tasks.register<Exec>("prepareWarpedCore") {
-        val windows = System.getProperty("os.name").startsWith("Windows")
         workingDir(rootProject.projectDir)
         commandLine(
-            if (windows) "python" else "python3",
+            python,
             "-B",
             "native/prepare.py",
             "--source",
             coreSource,
         )
         abis.forEach { args("--abi", it) }
-        if (gradle.startParameter.isOffline) args("--check-only")
+        if (offline) args("--check-only")
+    }
+
+val prepareWarpedHelpers =
+    tasks.register<Exec>("prepareWarpedHelpers") {
+        val targets = abis.filterNot { it == "armeabi-v7a" }
+        onlyIf { targets.isNotEmpty() }
+        workingDir(rootProject.projectDir)
+        commandLine(python, "-B", "native/helpers.py")
+        targets.forEach { args("--abi", it) }
+        if (offline) args("--check-only")
     }
 
 android {
@@ -60,9 +71,20 @@ android {
     sourceSets {
         getByName("main") {
             jniLibs.directories += "build/aether/jniLibs"
-            jniLibs.directories += "../native/build/jniLibs"
             assets.directories += "build/aether/assets"
             assets.directories += "../xray/notices"
+        }
+        getByName("debug") {
+            if (buildNative) {
+                jniLibs.directories += "../native/build/jniLibs"
+                jniLibs.directories += "../native/build/helpers"
+            } else {
+                jniLibs.directories += "build/aether/stockHelpers"
+            }
+        }
+        getByName("release") {
+            jniLibs.directories += "../native/build/jniLibs"
+            jniLibs.directories += "../native/build/helpers"
         }
     }
 
@@ -102,13 +124,13 @@ android {
 
 tasks.named("preBuild") {
     dependsOn("prepareAether", "prepareLibXray")
-    if (buildNative) dependsOn(prepareWarpedCore)
+    if (buildNative) dependsOn(prepareWarpedCore, prepareWarpedHelpers)
 }
 
 tasks
     .matching { it.name == "preReleaseBuild" }
     .configureEach {
-        dependsOn(prepareWarpedCore)
+        dependsOn(prepareWarpedCore, prepareWarpedHelpers)
     }
 
 dependencies {

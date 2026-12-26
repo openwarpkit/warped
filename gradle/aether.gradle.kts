@@ -82,6 +82,7 @@ tasks.register<Sync>("prepareAether") {
     into(output)
     includeEmptyDirs = false
     archives.forEach { (abi, fetch) ->
+        val helpers = if (abi == "armeabi-v7a") "jniLibs" else "stockHelpers"
         dependsOn(fetch)
         from(tarTree(resources.gzip(fetch.flatMap { it.archive }))) {
             include("aether", "pt/psiphon-tunnel-core", "pt/lyrebird", "LICENSES/*.txt")
@@ -89,8 +90,8 @@ tasks.register<Sync>("prepareAether") {
                 path =
                     when (path) {
                         "aether" -> "jniLibs/$abi/libaether_cli.so"
-                        "pt/psiphon-tunnel-core" -> "jniLibs/$abi/libpsiphon.so"
-                        "pt/lyrebird" -> "jniLibs/$abi/liblyrebird.so"
+                        "pt/psiphon-tunnel-core" -> "$helpers/$abi/libpsiphon.so"
+                        "pt/lyrebird" -> "$helpers/$abi/liblyrebird.so"
                         else -> "assets/notices/aether/$abi/$name"
                     }
             }
