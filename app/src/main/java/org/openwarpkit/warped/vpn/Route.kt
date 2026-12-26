@@ -13,6 +13,40 @@ internal enum class Transport {
 
 internal data class Uplink(val id: Long, val type: Transport)
 
+internal class UplinkTracker {
+    private data class Candidate(val network: Uplink, val validated: Boolean)
+
+    private val known = mutableMapOf<Long, Candidate>()
+    private var preferred: Long? = null
+
+    fun update(link: Uplink, validated: Boolean, selected: Boolean): Uplink {
+        if (selected) known.clear()
+        known[link.id] = Candidate(link, validated)
+        if (selected) preferred = link.id
+        return current()
+    }
+
+    fun remove(id: Long): Uplink {
+        known.remove(id)
+        if (preferred == id) preferred = null
+        return current()
+    }
+
+    fun prefer(id: Long): Uplink {
+        preferred = id
+        return current()
+    }
+
+    private fun current(): Uplink =
+        preferred?.let(known::get)?.network
+            ?: known.values
+                .maxWithOrNull(
+                    compareBy<Candidate>({ it.validated }, { it.network.type == Transport.WIFI }),
+                )
+                ?.network
+            ?: Uplink(0, Transport.NONE)
+}
+
 internal sealed interface Request {
     data class Manual(val profileId: String, val network: Long) : Request
 

@@ -9,7 +9,10 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
+import android.os.Build
+import android.os.Handler
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import java.io.File
@@ -17,7 +20,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -40,15 +42,29 @@ class WarpVpnService : VpnService() {
     private val network = MutableStateFlow(Uplink(0, Transport.NONE))
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
+    private val uplinks = UplinkTracker()
     private val callback =
         object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(net: Network, caps: NetworkCapabilities) {
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return
-                network.value = caps.uplink(net)
+                network.value =
+                    uplinks.update(
+                        caps.uplink(net),
+                        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                        Build.VERSION.SDK_INT >= 31,
+                    )
             }
 
             override fun onLost(net: Network) {
-                if (network.value.id == net.networkHandle) network.value = Uplink(0, Transport.NONE)
+                network.value = uplinks.remove(net.networkHandle)
+            }
+        }
+
+    private val legacyDefault =
+        object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(net: Network, caps: NetworkCapabilities) {
+                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+                    network.value = uplinks.prefer(net.networkHandle)
+                }
             }
         }
 
@@ -62,11 +78,18 @@ class WarpVpnService : VpnService() {
                 NotificationManager.IMPORTANCE_LOW,
             ),
         )
-        val initial = connectivity.activeNetwork
-        if (initial != null) {
-            connectivity.getNetworkCapabilities(initial)?.let { network.value = it.uplink(initial) }
+        val request =
+            NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                .build()
+        val handler = Handler(mainLooper)
+        if (Build.VERSION.SDK_INT >= 31) {
+            connectivity.registerBestMatchingNetworkCallback(request, callback, handler)
+        } else {
+            connectivity.registerNetworkCallback(request, callback, handler)
+            connectivity.registerDefaultNetworkCallback(legacyDefault, handler)
         }
-        connectivity.registerDefaultNetworkCallback(callback)
         scope.launch {
             warped.serviceLock.withLock {
                 val bridge = TunBridge(this@WarpVpnService)
@@ -102,7 +125,8 @@ class WarpVpnService : VpnService() {
             return START_NOT_STICKY
         }
         startForeground(NOTIFICATION, notification(null, R.string.tunnel_state_starting))
-        val current = network.value.id
+        val current =
+            network.value.id.takeIf { it != 0L } ?: connectivity.activeNetwork?.networkHandle ?: 0L
         val command =
             when (intent?.action) {
                 CONNECT ->
@@ -143,7 +167,7 @@ class WarpVpnService : VpnService() {
             if (route.uplink.type == Transport.NONE) {
                 warped.report(VpnStatus(profile.id, Phase.RECONNECTING))
                 notifications.notify(NOTIFICATION, notification(profile.name, R.string.no_network))
-                awaitCancellation()
+                return
             }
             var last: Phase? = null
             TunnelSession(
@@ -233,6 +257,7 @@ class WarpVpnService : VpnService() {
         warped.serviceRunning = false
         scope.cancel()
         connectivity.unregisterNetworkCallback(callback)
+        if (Build.VERSION.SDK_INT < 31) connectivity.unregisterNetworkCallback(legacyDefault)
         super.onDestroy()
     }
 

@@ -16,6 +16,37 @@ class RouteTest {
     private val data = WarpData(listOf(default, alternate), settings = settings)
 
     @Test
+    fun bootBeforeWifiKeepsTheRequestUntilARealUplinkArrives() {
+        val tracker = UplinkTracker()
+        val boot = data.copy(settings = settings.copy(onBoot = true, autoConnect = false))
+        val awaiting = tracker.remove(0)
+        assertEquals(Transport.NONE, awaiting.type)
+        assertEquals(default, boot.route(Request.Boot, awaiting).profile)
+        val connected = tracker.update(wifi, validated = true, selected = true)
+        assertEquals(wifi, boot.route(Request.Boot, connected).uplink)
+        assertEquals(default, boot.route(Request.Boot, connected).profile)
+    }
+
+    @Test
+    fun replacementDoesNotResurrectStaleNetworkHandles() {
+        val tracker = UplinkTracker()
+        tracker.update(wifi, validated = true, selected = true)
+        assertEquals(mobile, tracker.update(mobile, validated = true, selected = true))
+        assertEquals(mobile, tracker.remove(wifi.id))
+        assertEquals(Transport.NONE, tracker.remove(mobile.id).type)
+    }
+
+    @Test
+    fun olderAndroidKeepsTheDefaultAndFallsBackToAnotherActiveNetwork() {
+        val tracker = UplinkTracker()
+        tracker.prefer(mobile.id)
+        tracker.update(mobile, validated = true, selected = false)
+        assertEquals(mobile, tracker.update(wifi, validated = true, selected = false))
+        assertEquals(wifi, tracker.remove(mobile.id))
+        assertEquals(Transport.NONE, tracker.remove(wifi.id).type)
+    }
+
+    @Test
     fun autoRespectsNetworksAndKeepsLockdownIndependently() {
         assertEquals(default, data.route(Request.Auto, wifi).profile)
         val route = data.route(Request.Auto, mobile)
