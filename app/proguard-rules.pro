@@ -1,0 +1,4 @@
+-keep class org.openwarpkit.warped.engine.NativeBinding { *; }
+-keep class com.wgtunnel.hevtunnel.TProxyService { *; }
+-keep class libXray.** { *; }
+-keep class go.** { *; }

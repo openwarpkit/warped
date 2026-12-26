@@ -1,0 +1,6 @@
+set(ANDROID_ABI "$ENV{WARPED_ANDROID_ABI}")
+set(ANDROID_PLATFORM android-29)
+set(ANDROID_STL c++_static)
+include("$ENV{ANDROID_NDK_HOME}/build/cmake/android.toolchain.cmake")
+file(TO_CMAKE_PATH "$ENV{CARGO_TARGET_DIR}" warped_target)
+add_compile_options("-ffile-prefix-map=${warped_target}=/target")

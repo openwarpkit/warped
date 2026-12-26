@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">ٹنلز</string>
+    <string name="tunnel_mobile_data">موبائل ڈیٹا پر ٹنل</string>
+    <string name="add_from_qr">کیو آر کوڈ سے شامل کریں</string>
+    <string name="tunnel_name">ٹنل کا نام</string>
+    <string name="dns_servers">ڈی این ایس سرورز</string>
+    <string name="endpoint">اختتامی نقطہ</string>
+    <string name="optional">(اختیاری)</string>
+    <string name="cancel">منسوخ</string>
+    <string name="unknown_error">نامعلوم خرابی پیش آگئی</string>
+    <string name="tunnel_on_wifi">ناقابل اعتماد وائی فائی پر ٹنل</string>
+    <string name="auto_tunnel_title">خودکار ٹنل سروس</string>
+    <string name="delete_tunnel">ٹنل حذف کریں</string>
+    <string name="yes">ہاں</string>
+    <string name="edit_tunnel">ٹنل میں ترمیم کریں</string>
+    <string name="settings">ترتیبات</string>
+    <string name="restart_at_boot">بوٹ پر دوبارہ شروع کریں</string>
+    <string name="vpn_settings">وی پی این سسٹم کی ترتیبات</string>
+    <string name="appearance">ظاہری شکل</string>
+    <string name="automatic">خودکار</string>
+    <string name="light">روشن</string>
+    <string name="dark">تاریک</string>
+    <string name="display_theme">ڈسپلے تھیم</string>
+    <string name="primary_tunnel">بنیادی ٹنل</string>
+    <string name="add_from_clipboard">کلپ بورڈ سے شامل کریں</string>
+    <string name="stop">روکیں</string>
+    <string name="splt_tunneling">سپلٹ ٹنلنگ</string>
+    <string name="tunnel_control">ٹنل کنٹرول</string>
+    <string name="auto_tunnel">خودکار ٹنل</string>
+    <string name="save">محفوظ</string>
+    <string name="search">تلاش</string>
+    <string name="add_tunnel">ٹنل شامل کریں</string>
+    <string name="delete">حذف</string>
+    <string name="camera_permission_required">کیمرے کی اجازت درکار ہے</string>
+    <string name="config_error">غلط ترتیب</string>
+    <string name="auto_tunnel_running">آٹو ٹنل چل رہا ہے</string>
+    <string name="proxy">پراکسی</string>
+    <string name="dns_settings">ڈی‌این‌ایس ترتیبات</string>
+    <string name="comma_separated">کوما الگ شدہ</string>
+    <string name="new_tunnel">نئی ٹنل</string>
+    <string name="tunnel_name_taken">ٹنل کا نام پہلے ہی استعمال ہو چکا ہے۔</string>
+    <string name="lockdown">لاک ڈاؤن</string>
+    <string name="delete_active_message">فعال ٹنل کو حذف نہیں کیا جا سکتا۔</string>
+</resources>

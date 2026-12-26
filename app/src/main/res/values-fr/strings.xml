@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">Tunnels</string>
+    <string name="tunnel_mobile_data">Tunnel sur données mobiles</string>
+    <string name="add_from_qr">Ajouter depuis un code QR</string>
+    <string name="tunnel_name">Nom du tunnel</string>
+    <string name="dns_servers">Serveurs DNS</string>
+    <string name="endpoint">Point de sortie</string>
+    <string name="optional">(optionnel)</string>
+    <string name="cancel">Annuler</string>
+    <string name="unknown_error">Une erreur inconnue s\'est produite</string>
+    <string name="tunnel_on_wifi">Tunnel sur Wi-Fi</string>
+    <string name="auto_tunnel_title">Service de tunnel automatique</string>
+    <string name="delete_tunnel">Supprimer un tunnel</string>
+    <string name="yes">Oui</string>
+    <string name="edit_tunnel">Éditer le tunnel</string>
+    <string name="settings">Réglages</string>
+    <string name="restart_at_boot">Redémarrer au démarrage du système</string>
+    <string name="vpn_settings">paramètres système des VPN</string>
+    <string name="appearance">Apparence</string>
+    <string name="automatic">Automatique</string>
+    <string name="light">Clair</string>
+    <string name="dark">Sombre</string>
+    <string name="display_theme">Thème d\'affichage</string>
+    <string name="primary_tunnel">Tunnel par défaut</string>
+    <string name="add_from_clipboard">Ajouter depuis le presse-papiers</string>
+    <string name="stop">Arrête</string>
+    <string name="splt_tunneling">Tunneling sélectif</string>
+    <string name="tunnel_control">Contrôle du tunnel</string>
+    <string name="auto_tunnel">Tunnel automatique</string>
+    <string name="save">Sauvegarder</string>
+    <string name="search">Rechercher</string>
+    <string name="add_tunnel">Ajouter un tunnel</string>
+    <string name="delete">Supprimer</string>
+    <string name="camera_permission_required">Autorisation d\'accès à l\'appareil photo requise</string>
+    <string name="config_error">Configuration incorrecte</string>
+    <string name="auto_tunnel_running">Auto-tunnel est en cours d\'exécution</string>
+    <string name="proxy">Proxy</string>
+    <string name="dns_settings">Paramètres DNS</string>
+    <string name="comma_separated">Séparés par des virgules</string>
+    <string name="new_tunnel">Nouveau tunnel</string>
+    <string name="tunnel_name_taken">Le nom du tunnel est déjà utilisé.</string>
+    <string name="lockdown">Confinement</string>
+    <string name="delete_active_message">Impossible de supprimer un tunnel actif.</string>
+    <string name="back">Retour</string>
+    <string name="networks">Réseaux</string>
+    <string name="no_network">Aucun réseau connecté</string>
+    <string name="dual_stack">Double pile</string>
+    <string name="network">Réseau</string>
+    <string name="toggle_sensitive_data_visibility">Basculer la visibilité des données sensibles</string>
+    <string name="dns_error_invalid_ip_or_host">Adresse IP ou nom d\'hôte invalide</string>
+    <string name="tunnel_state_connected">Connecté</string>
+    <string name="tunnel_state_disconnected">Déconnecté</string>
+    <string name="tunnel_state_starting">Démarrage</string>
+    <string name="vpn_permission_required">
+        Autorisation VPN requise
+    </string>
+    <string name="name_error_empty">Le nom du tunnel ne peut pas être vide</string>
+    <string name="tunnel_state_establishing_connection">Établissement de la connexion</string>
+    <string name="no_tunnels_yet">Rien ici… pour l\'instant.</string>
+    <string name="add">Ajouter</string>
+    <string name="protocol">Protocole</string>
+    <string name="notification_transfer_format">Transfert : ↓ %1$s  ↑ %2$s</string>
+</resources>

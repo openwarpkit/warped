@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">Túneis</string>
+    <string name="tunnel_mobile_data">Túnel em dados móveis</string>
+    <string name="add_from_qr">Adicionar a partir de código QR</string>
+    <string name="tunnel_name">Nome do Túnel</string>
+    <string name="dns_servers">Servidores DNS</string>
+    <string name="optional">(opcional)</string>
+    <string name="cancel">Cancelar</string>
+    <string name="unknown_error">Ocorreu um erro desconhecido</string>
+    <string name="tunnel_on_wifi">Túnel em Wi-Fi não confiável</string>
+    <string name="auto_tunnel_title">Serviço de Auto-túnel</string>
+    <string name="delete_tunnel">Apagar túnel</string>
+    <string name="yes">Sim</string>
+    <string name="edit_tunnel">Editar túnel</string>
+    <string name="settings">Configurações</string>
+    <string name="restart_at_boot">Ativar na inicialização</string>
+    <string name="vpn_settings">Configurações do sistema VPN</string>
+    <string name="appearance">Aparência</string>
+    <string name="automatic">Automático</string>
+    <string name="light">Claro</string>
+    <string name="dark">Escuro</string>
+    <string name="display_theme">Tema</string>
+    <string name="add_from_clipboard">Adicionar da área de transferência</string>
+    <string name="stop">pausar</string>
+    <string name="splt_tunneling">Tunelamento dividido</string>
+</resources>

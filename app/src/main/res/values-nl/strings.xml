@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnel_mobile_data">Tunnel bij mobiele data</string>
+    <string name="add_from_qr">Toevoegen met QR code</string>
+    <string name="tunnel_name">Tunnelnaam</string>
+    <string name="optional">(optioneel)</string>
+    <string name="cancel">Annuleren</string>
+    <string name="unknown_error">Onbekende fout opgetreden</string>
+    <string name="tunnel_on_wifi">Tunnelen bij WiFi</string>
+    <string name="delete_tunnel">Tunnel verwijderen</string>
+    <string name="yes">Ja</string>
+    <string name="edit_tunnel">Tunnel bewerken</string>
+    <string name="settings">Instellingen</string>
+    <string name="restart_at_boot">Start na systeemstart</string>
+    <string name="vpn_settings">VPN systeeminstellingen</string>
+    <string name="appearance">Uiterlijk</string>
+    <string name="automatic">Automatisch</string>
+    <string name="light">Licht</string>
+    <string name="dark">Donker</string>
+    <string name="display_theme">Scherm thema</string>
+    <string name="primary_tunnel">Standaard tunnel</string>
+    <string name="add_from_clipboard">Toevoegen van klembord</string>
+    <string name="splt_tunneling">Gesplitste tunneling</string>
+    <string name="tunnel_control">Tunnel controle</string>
+    <string name="save">Bewaar</string>
+    <string name="search">Zoek</string>
+    <string name="add_tunnel">Voeg tunnel toe</string>
+    <string name="delete">Verwijder</string>
+    <string name="camera_permission_required">Kamera toestemming vereist</string>
+    <string name="config_error">Configuratie ongeldig</string>
+    <string name="auto_tunnel_running">Auto-tunnel is actief</string>
+    <string name="dns_settings">DNS instellingen</string>
+    <string name="comma_separated">Komma gescheiden</string>
+    <string name="new_tunnel">Nieuwe tunnel</string>
+    <string name="tunnel_name_taken">Naam van de tunnel wordt al gebruikt.</string>
+    <string name="delete_active_message">Actieve tunnel kan niet worden verwijderd.</string>
+    <string name="back">Terug</string>
+    <string name="networks">Netwerken</string>
+    <string name="no_network">Geen netwerk verbonden</string>
+</resources>

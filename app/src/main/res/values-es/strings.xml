@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">Túneles</string>
+    <string name="tunnel_mobile_data">Activar túnel en datos móviles</string>
+    <string name="add_from_qr">Añadir mediante código QR</string>
+    <string name="tunnel_name">Nombre de túnel</string>
+    <string name="dns_servers">Servidores DNS</string>
+    <string name="endpoint">endpoint</string>
+    <string name="optional">(opcional)</string>
+    <string name="cancel">Cancelar</string>
+    <string name="unknown_error">Error desconocido</string>
+    <string name="tunnel_on_wifi">Túnel en Wi-Fi</string>
+    <string name="auto_tunnel_title">Servicio de túnel automático</string>
+    <string name="delete_tunnel">Eliminar túnel</string>
+    <string name="yes">Sí</string>
+    <string name="edit_tunnel">Editar túnel</string>
+    <string name="settings">Ajustes</string>
+    <string name="restart_at_boot">Iniciar al arrancar</string>
+    <string name="vpn_settings">Configuraciones VPN del sistema</string>
+    <string name="appearance">Apariencia</string>
+    <string name="automatic">Automático</string>
+    <string name="light">Claro</string>
+    <string name="dark">Oscuro</string>
+    <string name="display_theme">Tema de la pantalla</string>
+    <string name="primary_tunnel">Túnel predeterminado</string>
+    <string name="add_from_clipboard">Agregar desde el portapapeles</string>
+    <string name="stop">Detener</string>
+    <string name="splt_tunneling">Túnel dividido</string>
+    <string name="tunnel_control">Control del túnel</string>
+    <string name="auto_tunnel">Túnel automático</string>
+    <string name="save">Guardar</string>
+    <string name="search">Buscar</string>
+    <string name="add_tunnel">Añadir túnel</string>
+    <string name="delete">Eliminar</string>
+    <string name="camera_permission_required">Permiso de cámara requerido</string>
+    <string name="config_error">Configuración no válida</string>
+    <string name="auto_tunnel_running">El túnel automático está activo</string>
+    <string name="proxy">Proxy</string>
+    <string name="dns_settings">Configuración DNS</string>
+    <string name="comma_separated">Separado por comas</string>
+    <string name="new_tunnel">Nuevo túnel</string>
+    <string name="tunnel_name_taken">El nombre del túnel ya se está usando.</string>
+    <string name="lockdown">Aislamiento</string>
+    <string name="delete_active_message">No se puede borrar el túnel activo.</string>
+    <string name="back">Atrás</string>
+    <string name="networks">Redes</string>
+    <string name="no_network">No hay conexión de red</string>
+    <string name="dual_stack">Dual-Stack</string>
+    <string name="network">Red</string>
+    <string name="toggle_sensitive_data_visibility">Activar la visibilidad de los datos sensibles</string>
+    <string name="dns_error_invalid_ip_or_host">Dirección IP o hostname inválido </string>
+    <string name="tunnel_state_connected">Conectado</string>
+    <string name="tunnel_state_disconnected">Desconectado</string>
+    <string name="tunnel_state_starting">Iniciando</string>
+    <string name="vpn_permission_required">
+        Se requiere permiso VPN
+    </string>
+    <string name="name_error_empty">El nombre del túnel no puede estar vacío</string>
+    <string name="tunnel_state_establishing_connection">Estableciendo conexión</string>
+    <string name="no_tunnels_yet">Nada aquí... todavía.</string>
+    <string name="add">Añadir</string>
+    <string name="protocol">Protocolo</string>
+    <string name="select_apps_to_exclude">Seleccionar aplicaciones a excluir</string>
+    <string name="notification_transfer_format">Transferencia: ↓ %1$s  ↑ %2$s</string>
+    <string name="group_name">Nombre del grupo</string>
+    <string name="move_to_group">Mover a un grupo</string>
+    <string name="ungroup">Desagrupar</string>
+    <string name="expand_group">Expandir grupo</string>
+    <string name="collapse_group">Contraer grupo</string>
+    <string name="group_with_count">%1$s (%2$d)</string>
+    <string name="group_active_count">%1$d activos</string>
+    <plurals name="group_tunnel_count">
+        <item quantity="one">%d túnel</item>
+        <item quantity="many">%d túneles</item>
+        <item quantity="other">%d túneles</item>
+    </plurals>
+</resources>

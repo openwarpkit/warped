@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">Các đường nối</string>
+    <string name="tunnel_mobile_data">Tunnel trên dữ liệu di động</string>
+    <string name="add_from_qr">Thêm từ mã QR</string>
+    <string name="tunnel_name">Tên tunnel</string>
+    <string name="dns_servers">Máy chủ DNS</string>
+</resources>

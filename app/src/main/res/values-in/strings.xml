@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">Terowongan</string>
+    <string name="tunnel_mobile_data">Terowongan pada data seluler</string>
+    <string name="add_from_qr">Tambah dari kode QR</string>
+    <string name="tunnel_name">Nama Terowongan</string>
+    <string name="dns_servers">Server DNS</string>
+    <string name="endpoint">Titik akhir</string>
+    <string name="optional">(opsional)</string>
+    <string name="cancel">Batal</string>
+    <string name="unknown_error">Terjadi kesalahan tidak dikenal</string>
+    <string name="tunnel_on_wifi">Terowongan pada Wi-Fi</string>
+    <string name="auto_tunnel_title">Layanan terowongan otomatis</string>
+    <string name="delete_tunnel">Hapus terowongan</string>
+    <string name="yes">Ya</string>
+    <string name="edit_tunnel">Edit terowongan</string>
+    <string name="settings">Pengaturan</string>
+    <string name="restart_at_boot">Mulai saat booting</string>
+    <string name="vpn_settings">Pengaturan sistem VPN</string>
+    <string name="appearance">Tampilan</string>
+    <string name="automatic">Otomatis</string>
+    <string name="light">Terang</string>
+    <string name="dark">Gelap</string>
+    <string name="display_theme">Tema tampilan</string>
+    <string name="primary_tunnel">Terowongan bawaan</string>
+    <string name="add_from_clipboard">Tambah dari clipboard</string>
+    <string name="stop">Hentikan</string>
+    <string name="splt_tunneling">Terowongan terpisah</string>
+    <string name="tunnel_control">Kontrol terowongan</string>
+    <string name="auto_tunnel">Terowongan otomatis</string>
+    <string name="save">Simpan</string>
+    <string name="search">Cari</string>
+    <string name="add_tunnel">Tambah terowongan</string>
+    <string name="delete">Hapus</string>
+    <string name="camera_permission_required">Izin kamera diperlukan</string>
+    <string name="config_error">Konfigurasi tidak valid</string>
+    <string name="auto_tunnel_running">Terowongan otomatis sedang berjalan</string>
+    <string name="proxy">Proksi</string>
+    <string name="dns_settings">Pengaturan DNS</string>
+    <string name="comma_separated">Dipisahkan dengan koma</string>
+    <string name="new_tunnel">Terowongan baru</string>
+    <string name="tunnel_name_taken">Nama terowongan sudah digunakan.</string>
+    <string name="delete_active_message">Tidak dapat menghapus terowongan yang sedang aktif.</string>
+    <string name="back">Kembali</string>
+    <string name="networks">Jaringan</string>
+    <string name="no_network">Tidak ada jaringan yang terhubung</string>
+</resources>

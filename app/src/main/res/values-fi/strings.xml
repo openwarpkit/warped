@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">Tunnelit</string>
+    <string name="add_from_qr">Lisää QR-koodilla</string>
+    <string name="tunnel_name">Tunnelin nimi</string>
+    <string name="dns_servers">DNS-palvelimet</string>
+    <string name="optional">(valinnainen)</string>
+    <string name="cancel">Peruuta</string>
+    <string name="unknown_error">Tapahtui tuntematon virhe</string>
+    <string name="tunnel_on_wifi">Tunneloi epäluotettavilla wifi-yhteyksillä</string>
+    <string name="auto_tunnel_title">Automaattinen tunnelointipalvelu</string>
+    <string name="delete_tunnel">Poista tunneli</string>
+    <string name="yes">Kyllä</string>
+    <string name="edit_tunnel">Muokkaa tunnelia</string>
+    <string name="settings">Asetukset</string>
+    <string name="restart_at_boot">Käynnistä laitteen käynnistyksen yhteydessä</string>
+    <string name="vpn_settings">VPN järjestelmäasetukset</string>
+    <string name="appearance">Ulkoasu</string>
+    <string name="automatic">Automaattinen</string>
+    <string name="light">Vaalea</string>
+    <string name="dark">Tumma</string>
+    <string name="display_theme">Teema</string>
+    <string name="primary_tunnel">Ensisijainen tunneli</string>
+    <string name="add_from_clipboard">Lisää leikepöydältä</string>
+    <string name="stop">pysäytä</string>
+</resources>

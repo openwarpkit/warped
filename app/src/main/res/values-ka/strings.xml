@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">ტუნელები</string>
+    <string name="tunnel_mobile_data">ტუნელი მობილური ინტერნეტით</string>
+    <string name="add_from_qr">დაამატე QR კოდის დახმარებით</string>
+    <string name="tunnel_name">ტუნელის სახელი</string>
+    <string name="dns_servers">DNS სერვერები</string>
+    <string name="endpoint">საბოლოო წერტილი/მისამართი</string>
+    <string name="optional">(ნებაყოფლობითი)</string>
+    <string name="cancel">უარყოფა</string>
+    <string name="unknown_error">დაფიქსირდა უცნობი შეცდომა</string>
+    <string name="tunnel_on_wifi">ტუნელის გამოტენება Wi-Fi-ს მეშვეობით</string>
+    <string name="yes">დიახ</string>
+    <string name="restart_at_boot">ჩართვისას დაწყება</string>
+    <string name="vpn_settings">VPN სისტემის კონფიგურაცია</string>
+    <string name="appearance">გარეგნობა</string>
+    <string name="automatic">ავტომატური</string>
+    <string name="light">ნათელი</string>
+    <string name="dark">მუქი</string>
+    <string name="primary_tunnel">ნაგულისხმევი ტუნელი</string>
+</resources>

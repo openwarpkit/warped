@@ -1,0 +1,105 @@
+package org.openwarpkit.warped.vpn
+
+import java.io.File
+import org.openwarpkit.warped.engine.ManualNoise
+import org.openwarpkit.warped.model.Carrier
+import org.openwarpkit.warped.model.Handshake
+import org.openwarpkit.warped.model.IpMode
+import org.openwarpkit.warped.model.Noise
+import org.openwarpkit.warped.model.Protocol
+import org.openwarpkit.warped.model.WarpProfile
+import org.openwarpkit.warped.model.dnsAddresses
+import org.openwarpkit.warped.model.normalized
+import org.openwarpkit.warped.model.validProxy
+import org.openwarpkit.warped.model.validationError
+
+internal class LaunchPlan(val arguments: List<String>, val manual: ManualNoise?)
+
+internal fun WarpProfile.plan(
+    port: Int,
+    directory: File,
+    libraries: String,
+    helper: String? = null,
+    reconnect: Boolean = false,
+): LaunchPlan =
+    with(normalized()) {
+        require(validationError() == null)
+        require(port in 1..65535 && directory.isAbsolute && File(libraries).isAbsolute)
+        require((helper != null) == (handshake == Handshake.SUBSCRIPTION))
+        if (helper != null) {
+            require(validProxy(helper) && java.net.URI(helper).host == "127.0.0.1")
+        }
+        val args = buildList {
+            fun option(key: String, value: String) {
+                add(key)
+                add(value)
+            }
+
+            option("--bind", "127.0.0.1:$port")
+            option("--config", directory.resolve("identity.toml").absolutePath)
+            option("--native-lib-dir", libraries)
+            when (protocol) {
+                Protocol.MASQUE_H3 -> addAll(listOf("--masque", "--h3"))
+                Protocol.MASQUE_H2 -> addAll(listOf("--masque", "--h2"))
+                Protocol.WIREGUARD -> add("--wg")
+                Protocol.GOOL -> addAll(listOf("--gool", "--h3"))
+                Protocol.GOOL_CLASSIC -> add("--gool-classic")
+                Protocol.MIM -> addAll(listOf("--mim", "--h3"))
+            }
+            option("--scan", scan.name.lowercase())
+            add(
+                when (ip) {
+                    IpMode.IPV4 -> "-4"
+                    IpMode.IPV6 -> "-6"
+                    IpMode.DUAL -> "--dual"
+                },
+            )
+            option("--dns", dnsAddresses().joinToString(","))
+            if (noise != Noise.MANUAL) option("--noize", noise.name.lowercase())
+            add("--no-profile-retry")
+            add(
+                if (reconnect && endpoint.isBlank()) "--quick-reconnect"
+                else "--no-quick-reconnect",
+            )
+            if (endpoint.isNotEmpty()) {
+                val key =
+                    when (protocol) {
+                        Protocol.GOOL_CLASSIC -> "--wiw-outer"
+                        Protocol.MIM -> "--mim-outer"
+                        else -> "--peer"
+                    }
+                option(key, endpoint)
+                if (protocol == Protocol.MASQUE_H2) option("--h2-peer", endpoint)
+            }
+            if (innerEndpoint.isNotEmpty()) {
+                val key =
+                    when (protocol) {
+                        Protocol.GOOL -> "--gool-peer"
+                        Protocol.GOOL_CLASSIC -> "--wiw-inner"
+                        Protocol.MIM -> "--mim-inner"
+                        else -> error("INNER_ENDPOINT")
+                    }
+                option(key, innerEndpoint)
+            }
+            if (nat64.isNotEmpty()) option("--nat64", nat64)
+            if (sni.isNotEmpty()) option("--masque-sni", sni)
+            if (ech) option("--ech", "auto")
+            if (verifyCertificate) add("--tls-verify")
+            if (team.isNotEmpty()) {
+                option("--team", team)
+                option("--access-token", accessToken)
+            }
+            when (carrier) {
+                Carrier.DIRECT -> Unit
+                Carrier.PSIPHON -> add("--psiphon-reverse")
+                Carrier.TOR -> add("--tor-reverse")
+            }
+            when (handshake) {
+                Handshake.DIRECT -> Unit
+                Handshake.PSIPHON -> option("--handshake-via", region)
+                Handshake.PROXY -> option("--handshake-via", proxyUrl)
+                Handshake.SUBSCRIPTION -> option("--handshake-via", requireNotNull(helper))
+            }
+        }
+        LaunchPlan(args, if (noise == Noise.MANUAL) manual.toNoise() else null)
+    }

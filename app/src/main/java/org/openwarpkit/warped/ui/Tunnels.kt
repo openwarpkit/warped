@@ -1,0 +1,355 @@
+package org.openwarpkit.warped.ui
+
+import android.text.format.Formatter
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import org.openwarpkit.warped.R
+import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.Protocol
+import org.openwarpkit.warped.model.WarpProfile
+import org.openwarpkit.warped.model.WarpedActions
+import org.openwarpkit.warped.model.WarpedState
+import org.openwarpkit.warped.ui.common.EmptyStateHeader
+
+internal val Protocol.label: String
+    get() =
+        when (this) {
+            Protocol.MASQUE_H3 -> "MASQUE HTTP/3"
+            Protocol.MASQUE_H2 -> "MASQUE HTTP/2"
+            Protocol.WIREGUARD -> "WireGuard"
+            Protocol.GOOL -> "Gool"
+            Protocol.GOOL_CLASSIC -> "Gool Classic"
+            Protocol.MIM -> "MiM"
+        }
+
+@Composable
+internal fun ColumnScope.Tunnels(
+    state: WarpedState,
+    actions: WarpedActions,
+    onEdit: (WarpProfile) -> Unit,
+    onAdd: () -> Unit,
+) {
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var collapsed by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val search = query.trim()
+    val groups =
+        remember(state.profiles, search) {
+            state.profiles
+                .filter {
+                    it.name.contains(search, ignoreCase = true) ||
+                        it.group.contains(search, ignoreCase = true) ||
+                        it.protocol.label.contains(search, ignoreCase = true)
+                }
+                .groupBy { it.group }
+        }
+
+    BackHandler(enabled = searching) {
+        searching = false
+        query = ""
+    }
+
+    Header(R.string.tunnels) {
+        if (state.profiles.isNotEmpty()) {
+            IconButton(
+                onClick = {
+                    query = ""
+                    searching = !searching
+                },
+            ) {
+                if (searching) Icon(Icons.Outlined.Close, stringResource(R.string.clear))
+                else Icon(Icons.Outlined.Search, stringResource(R.string.search))
+            }
+            IconButton(onClick = onAdd, enabled = !state.busy) {
+                Icon(Icons.Outlined.Add, stringResource(R.string.add_tunnel))
+            }
+        }
+    }
+
+    if (state.profiles.isEmpty()) {
+        if (state.busy) return
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            EmptyStateHeader(
+                icon = painterResource(R.drawable.warped_notification),
+                title = stringResource(R.string.no_tunnels_yet),
+            )
+            Spacer(Modifier.height(24.dp))
+            Button(onClick = onAdd, enabled = !state.busy) {
+                Icon(Icons.Outlined.Add, null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(stringResource(R.string.add_tunnel))
+            }
+        }
+        return
+    }
+    if (searching) {
+        val requester = remember { FocusRequester() }
+        SearchField(query, Modifier.padding(horizontal = 20.dp).focusRequester(requester)) {
+            query = it
+        }
+        LaunchedEffect(Unit) { requester.requestFocus() }
+    }
+    LazyColumn(Modifier.fillMaxWidth().weight(1f).imePadding()) {
+        if (groups.isEmpty()) {
+            item {
+                Text(
+                    stringResource(R.string.no_tunnels_match),
+                    modifier = Modifier.padding(20.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        groups.keys
+            .sortedBy { it.isNotBlank() }
+            .forEach { group ->
+                val profiles = groups.getValue(group)
+                val open = group !in collapsed || search.isNotEmpty()
+                if (group.isNotBlank()) {
+                    item(key = "group:$group") {
+                        FolderRow(
+                            name = group,
+                            count = profiles.size,
+                            active =
+                                state.phase.isRunning && profiles.any { it.id == state.activeId },
+                            open = open,
+                            onToggle =
+                                if (search.isEmpty()) {
+                                    {
+                                        collapsed =
+                                            if (open) collapsed + group else collapsed - group
+                                    }
+                                } else null,
+                        )
+                    }
+                }
+                if (open) {
+                    items(profiles, key = { it.id }) { profile ->
+                        TunnelRow(
+                            profile = profile,
+                            control = profile.control(state),
+                            isDefault = profile.id == state.settings.defaultId,
+                            downloaded = state.downloaded,
+                            uploaded = state.uploaded,
+                            onEdit = { onEdit(profile) },
+                            onToggle = { connect ->
+                                if (connect) actions.connect(profile.id) else actions.disconnect()
+                            },
+                        )
+                    }
+                }
+            }
+    }
+}
+
+@Composable
+private fun FolderRow(
+    name: String,
+    count: Int,
+    active: Boolean,
+    open: Boolean,
+    onToggle: (() -> Unit)?,
+) {
+    val label = stringResource(if (open) R.string.collapse_group else R.string.expand_group)
+    RowContent(
+        title = name,
+        subtitle =
+            if (!open && active) stringResource(R.string.group_active_count, 1)
+            else pluralStringResource(R.plurals.group_tunnel_count, count, count),
+        icon = Icons.Outlined.Folder,
+        modifier =
+            if (onToggle == null) Modifier
+            else Modifier.clickable(role = Role.Button, onClickLabel = label, onClick = onToggle),
+    ) {
+        if (onToggle != null) {
+            Icon(if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null)
+        }
+    }
+}
+
+@Composable
+private fun TunnelRow(
+    profile: WarpProfile,
+    control: TunnelControl,
+    isDefault: Boolean,
+    downloaded: Long,
+    uploaded: Long,
+    onEdit: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+) {
+    val phase = control.phase
+    val checked = control.checked
+    val connecting = phase == Phase.STARTING || phase == Phase.RECONNECTING
+    val colors = MaterialTheme.colorScheme
+    val status =
+        stringResource(
+            when (control.issue) {
+                TunnelIssue.MISSING_SERVER -> R.string.warped_select_server
+                TunnelIssue.MANUAL_UNAVAILABLE -> R.string.warped_manual_unavailable
+                null ->
+                    when (phase) {
+                        Phase.IDLE -> R.string.tunnel_state_disconnected
+                        Phase.STARTING -> R.string.tunnel_state_establishing_connection
+                        Phase.CONNECTED -> R.string.tunnel_state_connected
+                        Phase.RECONNECTING -> R.string.warped_reconnecting
+                        Phase.FAILED -> R.string.warped_failed
+                    }
+            },
+        )
+    val dot =
+        when {
+            phase == Phase.CONNECTED -> colors.tertiary
+            phase == Phase.FAILED || control.issue != null -> colors.error
+            else -> colors.outline
+        }
+    Row(
+        modifier =
+            Modifier.fillMaxWidth()
+                .background(if (checked) colors.primary.copy(alpha = 0.07f) else Color.Transparent)
+                .padding(end = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier =
+                Modifier.weight(1f)
+                    .clickable(
+                        role = Role.Button,
+                        onClickLabel = stringResource(R.string.edit_tunnel),
+                        onClick = onEdit,
+                    )
+                    .heightIn(min = 76.dp)
+                    .padding(
+                        start = if (profile.group.isEmpty()) 20.dp else 48.dp,
+                        end = 12.dp,
+                        top = 12.dp,
+                        bottom = 12.dp,
+                    ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                if (connecting) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Box(Modifier.size(10.dp).background(dot, CircleShape))
+                }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = profile.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (isDefault) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(
+                            Icons.Filled.Star,
+                            contentDescription = stringResource(R.string.primary_tunnel),
+                            tint = colors.primary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = profile.protocol.label,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurfaceVariant,
+                )
+                if (phase != Phase.IDLE || control.issue != null) {
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (connecting) colors.primary else dot,
+                    )
+                }
+                if (phase == Phase.CONNECTED) {
+                    val context = LocalContext.current
+                    Text(
+                        stringResource(
+                            R.string.notification_transfer_format,
+                            Formatter.formatShortFileSize(context, downloaded),
+                            Formatter.formatShortFileSize(context, uploaded),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        VerticalDivider(Modifier.height(32.dp))
+        Spacer(Modifier.width(16.dp))
+        WarpedSwitch(
+            checked = checked,
+            enabled = control.enabled,
+            onCheckedChange = onToggle,
+            modifier =
+                Modifier.semantics {
+                    contentDescription = profile.name
+                    stateDescription = status
+                },
+        )
+    }
+}

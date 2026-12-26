@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">Tunnel</string>
+    <string name="tunnel_mobile_data">Tunnel für mobile Daten</string>
+    <string name="add_from_qr">Über QR-Code hinzufügen</string>
+    <string name="tunnel_name">Tunnel-Name</string>
+    <string name="dns_servers">DNS-Server</string>
+    <string name="endpoint">Endpunkt</string>
+    <string name="cancel">Abbrechen</string>
+    <string name="unknown_error">Unbekannter Fehler aufgetreten</string>
+    <string name="tunnel_on_wifi">Tunnel bei WLAN</string>
+    <string name="auto_tunnel_title">Auto-Tunnel Dienst</string>
+    <string name="delete_tunnel">Tunnel löschen</string>
+    <string name="yes">Ja</string>
+    <string name="edit_tunnel">Tunnel bearbeiten</string>
+    <string name="settings">Einstellungen</string>
+    <string name="restart_at_boot">Beim Hochfahren starten</string>
+    <string name="vpn_settings">VPN-Systemeinstellungen</string>
+    <string name="appearance">Erscheinungsbild</string>
+    <string name="automatic">Automatisch</string>
+    <string name="light">Hell</string>
+    <string name="dark">Dunkel</string>
+    <string name="display_theme">Anzeigetheme</string>
+    <string name="primary_tunnel">Standard-Tunnel</string>
+    <string name="add_from_clipboard">Aus Zwischenablage einfügen</string>
+    <string name="splt_tunneling">Tunneling aufteilen</string>
+    <string name="tunnel_control">Tunnelsteuerung</string>
+    <string name="auto_tunnel">Auto-Tunnel</string>
+    <string name="save">Speichern</string>
+    <string name="search">Suchen</string>
+    <string name="add_tunnel">Tunnel hinzufügen</string>
+    <string name="delete">Löschen</string>
+    <string name="camera_permission_required">Kameraberechtigung erforderlich</string>
+    <string name="config_error">Ungültige Konfiguration</string>
+    <string name="auto_tunnel_running">Auto-Tunnel läuft</string>
+    <string name="dns_settings">DNS-Einstellungen</string>
+    <string name="comma_separated">Komma getrennt</string>
+    <string name="new_tunnel">Neuer Tunnel</string>
+    <string name="tunnel_name_taken">Tunnelname bereits in Gebrauch.</string>
+    <string name="lockdown">Abriegelung</string>
+    <string name="delete_active_message">Aktiver Tunnel kann nicht gelöscht werden.</string>
+    <string name="back">Zurück</string>
+    <string name="networks">Netzwerke</string>
+    <string name="no_network">Keine Netzwerkverbindung</string>
+    <string name="network">Netzwerk</string>
+    <string name="toggle_sensitive_data_visibility">Sichtbarkeit sensibler Daten umschalten</string>
+    <string name="dns_error_invalid_ip_or_host">Ungültige IP-Adresse oder Hostname</string>
+    <string name="tunnel_state_connected">Verbunden</string>
+    <string name="tunnel_state_disconnected">Getrennt</string>
+    <string name="tunnel_state_starting">Wird gestartet</string>
+    <string name="vpn_permission_required">
+        VPN-Berechtigung benötigt
+    </string>
+    <string name="name_error_empty">Der Tunnelname darf nicht leer sein</string>
+    <string name="tunnel_state_establishing_connection">Verbindung wird hergestellt</string>
+    <string name="no_tunnels_yet">Hier gibt es noch nichts.</string>
+    <string name="add">Hinzufügen</string>
+    <string name="protocol">Protokoll</string>
+</resources>

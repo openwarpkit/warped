@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">Tunelak</string>
+    <string name="tunnel_mobile_data">Tunela datu mugikorretan</string>
+    <string name="add_from_qr">Gehitu QR kodetik</string>
+    <string name="tunnel_name">Tunelaren izena</string>
+    <string name="dns_servers">DNS zerbitzariak</string>
+    <string name="endpoint">Amaiera-puntua</string>
+    <string name="optional">(aukerakoa)</string>
+    <string name="cancel">Utzi</string>
+    <string name="unknown_error">Errore ezezaguna gertatu da</string>
+    <string name="tunnel_on_wifi">Tunela Wi-Fi bidez</string>
+    <string name="auto_tunnel_title">Tunel automatikoaren zerbitzua</string>
+    <string name="delete_tunnel">Ezabatu tunela</string>
+    <string name="yes">Bai</string>
+    <string name="edit_tunnel">Editatu tunela</string>
+    <string name="settings">Ezarpenak</string>
+    <string name="restart_at_boot">Abiarazi abioan</string>
+    <string name="vpn_settings">Sistemaren VPN ezarpenak</string>
+    <string name="appearance">Itxura</string>
+    <string name="automatic">Automatikoa</string>
+    <string name="light">Argia</string>
+    <string name="dark">Iluna</string>
+    <string name="display_theme">Bistaratze-gaia</string>
+    <string name="primary_tunnel">Tunel lehenetsia</string>
+    <string name="add_from_clipboard">Gehitu arbeletik</string>
+    <string name="stop">Gelditu</string>
+    <string name="splt_tunneling">Aplikazioen tunel zatiketa</string>
+    <string name="tunnel_control">Tunelaren kontrola</string>
+    <string name="auto_tunnel">Tunel automatikoa</string>
+    <string name="save">Gorde</string>
+    <string name="search">Bilatu</string>
+    <string name="add_tunnel">Gehitu tunela</string>
+    <string name="delete">Ezabatu</string>
+    <string name="camera_permission_required">Kamera-baimena beharrezkoa</string>
+    <string name="config_error">Konfigurazio baliogabea</string>
+    <string name="auto_tunnel_running">Tunel automatikoa martxan dago</string>
+    <string name="proxy">Proxy-a</string>
+    <string name="dns_settings">DNS ezarpenak</string>
+    <string name="comma_separated">Kakotxaz bereizita</string>
+    <string name="new_tunnel">Tunel berria</string>
+    <string name="tunnel_name_taken">Tunelaren izena jadanik erabilita dago</string>
+    <string name="lockdown">Blokeo osoa</string>
+    <string name="delete_active_message">Ezin da tunel aktiboa ezabatu.</string>
+    <string name="back">Atzera</string>
+    <string name="networks">Sareak</string>
+    <string name="no_network">Ez dago sarerik konektatuta</string>
+    <string name="dual_stack">Pila bikoitza</string>
+    <string name="network">Sarea</string>
+    <string name="toggle_sensitive_data_visibility">Aldatu datu sentikorren ikusgaitasuna</string>
+    <string name="dns_error_invalid_ip_or_host">IP helbide edo ostalari-izen baliogabea</string>
+    <string name="tunnel_state_connected">Konektatuta</string>
+    <string name="tunnel_state_disconnected">Deskonektatuta</string>
+    <string name="tunnel_state_starting">Hasten</string>
+    <string name="vpn_permission_required">
+        VPN baimena beharrezkoa
+    </string>
+    <string name="name_error_empty">Tunelaren izena ezin da hutsik egon</string>
+    <string name="tunnel_state_establishing_connection">Konexioa ezartzen</string>
+    <string name="no_tunnels_yet">Ezer ez hemen… oraindik.</string>
+    <string name="add">Gehitu</string>
+    <string name="protocol">Protokoloa</string>
+    <string name="select_apps_to_exclude">Hautatu baztertu beharreko aplikazioak</string>
+    <string name="notification_transfer_format">Transferentzia: ↓ %1$s  ↑ %2$s</string>
+    <string name="group_name">Taldearen izena</string>
+    <string name="move_to_group">Eraman taldera</string>
+    <string name="ungroup">Kendu taldetik</string>
+    <string name="expand_group">Zabaldu taldea</string>
+    <string name="collapse_group">Tolestu taldea</string>
+    <string name="group_with_count">%1$s (%2$d)</string>
+    <string name="group_active_count">%1$d aktibo</string>
+    <plurals name="group_tunnel_count">
+        <item quantity="one">Tunel %d</item>
+        <item quantity="other">%d tunel</item>
+    </plurals>
+</resources>

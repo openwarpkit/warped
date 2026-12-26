@@ -1,0 +1,220 @@
+package org.openwarpkit.warped.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import org.openwarpkit.warped.R
+import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.WarpProfile
+import org.openwarpkit.warped.model.WarpedActions
+import org.openwarpkit.warped.model.WarpedState
+import org.openwarpkit.warped.ui.common.animations.AnimatedFloatIcon
+
+private enum class Tab(
+    @StringRes val label: Int,
+    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+) {
+    TUNNELS(R.string.tunnels, Icons.Outlined.Home, Icons.Filled.Home),
+    AUTO(R.string.auto_tunnel, Icons.Outlined.Bolt, Icons.Filled.Bolt),
+    SUBSCRIPTIONS(R.string.warped_subscriptions, Icons.Outlined.Dns, Icons.Filled.Dns),
+    SETTINGS(R.string.settings, Icons.Outlined.Settings, Icons.Filled.Settings),
+}
+
+internal class WarpedNavigation : ViewModel() {
+    var editor by mutableStateOf<ProfileDraft?>(null)
+    var exclusions by mutableStateOf<Set<String>?>(null)
+    var importing by mutableStateOf<SubscriptionDraft?>(null)
+
+    fun edit(profile: WarpProfile? = null, dns: Boolean = false, firstProfile: Boolean = false) {
+        editor = ProfileDraft(profile, dns, firstProfile)
+    }
+}
+
+@Composable
+fun WarpedApp(state: WarpedState, actions: WarpedActions) {
+    WarpedTheme(state.settings.theme) {
+        val navigation = viewModel<WarpedNavigation>()
+        val editor = navigation.editor
+        val exclusions = navigation.exclusions
+        val importing = navigation.importing
+        val root = editor == null && exclusions == null
+        val snackbar = remember { SnackbarHostState() }
+        val tabs = rememberSaveableStateHolder()
+        var tab by rememberSaveable { mutableStateOf(Tab.TUNNELS) }
+        val error = state.errorRes?.let { stringResource(it) }
+        LaunchedEffect(error, importing) {
+            if (error != null && importing == null) {
+                snackbar.showSnackbar(error)
+                actions.clearError()
+            }
+        }
+
+        BackHandler(enabled = root && tab != Tab.TUNNELS && importing == null) {
+            tab = Tab.TUNNELS
+        }
+
+        val showImport: () -> Unit = {
+            actions.clearError()
+            navigation.importing = SubscriptionDraft()
+        }
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                if (root) {
+                    WarpedNavigationBar(tab, state) { tab = it }
+                }
+            },
+        ) { padding ->
+            Box(
+                modifier = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
+                    when {
+                        editor != null -> {
+                            ProfileEditor(
+                                draft = editor,
+                                state = state,
+                                actions = actions,
+                                onAddSource = showImport,
+                                onBack = { navigation.editor = null },
+                            )
+                        }
+                        exclusions != null -> {
+                            AppExclusions(
+                                selected = exclusions,
+                                state = state,
+                                actions = actions,
+                                onChange = { navigation.exclusions = it },
+                                onBack = { navigation.exclusions = null },
+                            )
+                        }
+                        else -> {
+                            tabs.SaveableStateProvider(tab.name) {
+                                when (tab) {
+                                    Tab.TUNNELS ->
+                                        Tunnels(
+                                            state,
+                                            actions,
+                                            onEdit = { navigation.edit(it) },
+                                            onAdd = {
+                                                navigation.edit(
+                                                    firstProfile = state.profiles.isEmpty(),
+                                                )
+                                            },
+                                        )
+                                    Tab.AUTO -> Automation(state, actions)
+                                    Tab.SUBSCRIPTIONS -> Subscriptions(state, actions, showImport)
+                                    Tab.SETTINGS ->
+                                        Settings(
+                                            state,
+                                            actions,
+                                            onDns = { navigation.edit(it, dns = true) },
+                                            onApps = {
+                                                navigation.exclusions = state.settings.excludedApps
+                                                actions.loadApps()
+                                            },
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+        }
+
+        if (importing != null) {
+            ImportSubscription(
+                draft = importing,
+                state = state,
+                actions = actions,
+                onClose = { navigation.importing = null },
+                onImported = { source ->
+                    editor?.selectSubscription(source)
+                    navigation.importing = null
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun WarpedNavigationBar(tab: Tab, state: WarpedState, onSelect: (Tab) -> Unit) {
+    NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
+        Tab.entries.forEach { item ->
+            val selected = tab == item
+            val active =
+                when (item) {
+                    Tab.TUNNELS -> state.phase == Phase.CONNECTED
+                    Tab.AUTO -> state.settings.autoConnect
+                    else -> false
+                }
+            NavigationBarItem(
+                selected = selected,
+                onClick = { onSelect(item) },
+                icon = {
+                    BadgedBox(
+                        badge = {
+                            if (active && !selected) {
+                                Badge(containerColor = MaterialTheme.colorScheme.tertiary)
+                            }
+                        },
+                    ) {
+                        AnimatedFloatIcon(
+                            inactiveIcon = item.icon,
+                            activeIcon = item.selectedIcon,
+                            isSelected = selected,
+                            contentDescription = stringResource(item.label),
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                },
+            )
+        }
+    }
+}

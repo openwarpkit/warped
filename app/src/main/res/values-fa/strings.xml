@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tunnels">تونل‌ها</string>
+    <string name="tunnel_mobile_data">تونل روی داده تلفن همراه</string>
+    <string name="add_from_qr">از کد QR اضافه کنید</string>
+    <string name="tunnel_name">نام تونل</string>
+    <string name="dns_servers">سرورهای DNS </string>
+    <string name="endpoint">نقطه پایانی </string>
+    <string name="optional">(اختیاری) </string>
+    <string name="cancel">لغو </string>
+    <string name="unknown_error">خطای ناشناخته‌ای رخ داد </string>
+    <string name="tunnel_on_wifi">تونل زدن روی وای فای </string>
+    <string name="auto_tunnel_title">سرویس تونل خودکار </string>
+    <string name="delete_tunnel">حذف تونل </string>
+    <string name="yes">بله</string>
+    <string name="edit_tunnel">ویرایش تونل </string>
+    <string name="settings">تنظیمات </string>
+    <string name="vpn_settings">تنظیمات سیستم VPN </string>
+    <string name="appearance">ظاهر </string>
+    <string name="automatic">خودکار </string>
+    <string name="light">نور </string>
+    <string name="dark">تیره </string>
+    <string name="primary_tunnel">تونل پیش‌فرض</string>
+    <string name="add_from_clipboard">اضافه کردن از کلیپ بورد </string>
+    <string name="stop">توقف</string>
+    <string name="splt_tunneling">تونل کردن با تقسیم برنامه </string>
+    <string name="tunnel_control">کنترل تونل </string>
+    <string name="auto_tunnel">تونل خودرو </string>
+    <string name="save">ذخیره </string>
+    <string name="search">جستجو</string>
+    <string name="add_tunnel">تونل اضافه کنید </string>
+    <string name="delete">حذف </string>
+    <string name="camera_permission_required">مجوز دوربین لازم است </string>
+    <string name="config_error">پیکربندی نامعتبر </string>
+    <string name="auto_tunnel_running">تونل خودکار در حال اجرا است</string>
+    <string name="proxy">پروکسی </string>
+    <string name="comma_separated">با کاما از هم جدا شده اند</string>
+    <string name="new_tunnel">تونل جدید</string>
+    <string name="tunnel_name_taken">نام تونل قبلاً استفاده شده است</string>
+    <string name="lockdown">تعطیلی </string>
+    <string name="delete_active_message">نمی‌توان تونل فعال را حذف کرد. </string>
+    <string name="back">برگشت </string>
+    <string name="networks">شبکه‌ها </string>
+    <string name="no_network">شبکه‌ای متصل نیست </string>
+    <string name="protocol">پروتکل</string>
+</resources>
