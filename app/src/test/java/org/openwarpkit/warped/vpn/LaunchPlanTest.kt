@@ -25,6 +25,17 @@ class LaunchPlanTest {
     }
 
     @Test
+    fun pendingDnsIsBlockedSeparatelyFromTheProfileServers() {
+        for (mode in Protocol.entries) {
+            val current = profile.copy(protocol = mode, dns = "192.0.2.1, 192.0.2.3")
+            val args = compile(current).arguments
+            assertEquals("192.0.2.1,192.0.2.3", args[args.indexOf("--dns") + 1])
+            assertEquals("192.0.2.4/32", args[args.indexOf("--route-block") + 1])
+            assertFalse("--route-direct" in args)
+        }
+    }
+
+    @Test
     fun reconnectRechecksOnlyAutomaticEndpoints() {
         val base = profile.plan(45000, home, home.absolutePath, reconnect = true)
         assertTrue("--quick-reconnect" in base.arguments)

@@ -72,7 +72,7 @@ internal fun ColumnScope.Automation(state: WarpedState, actions: WarpedActions) 
                 title = R.string.auto_tunnel_title,
                 value = settings.autoConnect,
                 icon = Icons.Outlined.Bolt,
-                enabled = available || settings.autoConnect,
+                enabled = !state.busy && (state.profiles.isNotEmpty() || settings.autoConnect),
             ) {
                 actions.saveSettings(settings.copy(autoConnect = it))
             }
@@ -80,7 +80,7 @@ internal fun ColumnScope.Automation(state: WarpedState, actions: WarpedActions) 
                 title = R.string.restart_at_boot,
                 value = settings.onBoot,
                 icon = Icons.Outlined.PowerSettingsNew,
-                enabled = available || settings.onBoot,
+                enabled = !state.busy && (state.profiles.isNotEmpty() || settings.onBoot),
             ) {
                 actions.saveSettings(settings.copy(onBoot = it))
             }

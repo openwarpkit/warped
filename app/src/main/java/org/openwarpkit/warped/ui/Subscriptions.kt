@@ -72,6 +72,7 @@ internal fun Subscription.publicName(): String =
 
 internal class SubscriptionDraft {
     val input = TextFieldState()
+    val scanKey = Any()
     private var awaiting by mutableStateOf(false)
     private var previous by mutableStateOf<ImportedSource?>(null)
 
@@ -280,10 +281,7 @@ internal fun ImportSubscription(
                 }
                 TextButton(
                     enabled = !state.busy,
-                    onClick = {
-                        begin()
-                        actions.scanQr()
-                    },
+                    onClick = actions::scanQr,
                 ) {
                     Text(stringResource(R.string.add_from_qr))
                 }

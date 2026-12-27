@@ -13,26 +13,67 @@ import android.service.quicksettings.TileService
 import android.widget.RemoteViews
 import androidx.core.service.quicksettings.PendingIntentActivityWrapper
 import androidx.core.service.quicksettings.TileServiceCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import org.openwarpkit.warped.MainActivity
 import org.openwarpkit.warped.R
+import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.storage.WarpData
+import org.openwarpkit.warped.ui.isRunning
 import org.openwarpkit.warped.vpn.WarpVpnService
 import org.openwarpkit.warped.warped
 
+internal fun Context.hasVpnConsent(): Boolean =
+    try {
+        VpnService.prepare(this) == null
+    } catch (_: SecurityException) {
+        false
+    }
+
+internal sealed interface QuickAction {
+    data object Open : QuickAction
+
+    data class Connect(val profileId: String) : QuickAction
+
+    data object Disconnect : QuickAction
+}
+
+internal fun quickAction(authorized: Boolean, phase: Phase, data: WarpData?): QuickAction {
+    if (!authorized) return QuickAction.Open
+    if (phase.isRunning) return QuickAction.Disconnect
+    val profile = data?.defaultProfile ?: return QuickAction.Open
+    if (profile.handshake == Handshake.SUBSCRIPTION && data.server(profile) == null) {
+        return QuickAction.Open
+    }
+    return QuickAction.Connect(profile.id)
+}
+
+private suspend fun Context.readControls(): WarpData? =
+    try {
+        warped.repository.read()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        warped.error.value = R.string.warped_load_failed
+        null
+    }
+
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED || VpnService.prepare(context) != null)
-            return
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val done = goAsync()
         context.warped.scope.launch {
             try {
-                val current = context.warped.repository.read().settings
-                if (current.onBoot || current.killSwitch) {
+                val current = context.readControls()?.settings ?: return@launch
+                if ((current.onBoot || current.killSwitch) && context.hasVpnConsent()) {
                     WarpVpnService.boot(context)
                 }
-            } catch (_: Exception) {
-                context.warped.error.value = R.string.warped_load_failed
             } finally {
                 done.finish()
             }
@@ -41,14 +82,22 @@ class BootReceiver : BroadcastReceiver() {
 }
 
 private val Context.active: Boolean
-    get() = warped.status.value.phase in setOf(Phase.STARTING, Phase.CONNECTED, Phase.RECONNECTING)
+    get() = warped.status.value.phase.isRunning
 
 private fun Context.openActivity() =
     Intent(this, MainActivity::class.java)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
-private fun Context.toggle() {
-    if (active) WarpVpnService.disconnect(this) else WarpVpnService.connect(this)
+private fun Context.action() =
+    quickAction(hasVpnConsent(), warped.status.value.phase, warped.repository.data.value)
+
+private suspend fun Context.toggleOrOpen(open: () -> Unit) {
+    if (!active && hasVpnConsent() && warped.repository.data.value == null) readControls()
+    when (val target = action()) {
+        QuickAction.Open -> open()
+        is QuickAction.Connect -> WarpVpnService.connect(this, target.profileId)
+        QuickAction.Disconnect -> WarpVpnService.disconnect(this)
+    }
 }
 
 class WarpWidget : AppWidgetProvider() {
@@ -62,10 +111,7 @@ class WarpWidget : AppWidgetProvider() {
                 Phase.IDLE -> R.string.app_name
             }
         val click =
-            if (
-                VpnService.prepare(context) == null &&
-                    context.warped.repository.data.value?.defaultProfile != null
-            ) {
+            if (context.action() != QuickAction.Open) {
                 val toggle = Intent(context, WarpWidget::class.java).setAction(TOGGLE)
                 PendingIntent.getBroadcast(context, 2, toggle, PendingIntent.FLAG_IMMUTABLE)
             } else
@@ -82,9 +128,27 @@ class WarpWidget : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == TOGGLE) {
-            if (VpnService.prepare(context) == null) context.toggle() else refresh(context)
-        } else super.onReceive(context, intent)
+        val toggle = intent.action == TOGGLE
+        val coldUpdate =
+            intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE &&
+                context.warped.repository.data.value == null &&
+                context.hasVpnConsent()
+        if (!toggle && !coldUpdate) {
+            super.onReceive(context, intent)
+            return
+        }
+        val done = goAsync()
+        context.warped.scope.launch {
+            try {
+                if (toggle) context.toggleOrOpen { refresh(context) }
+                else {
+                    context.readControls()
+                    refresh(context)
+                }
+            } finally {
+                done?.finish()
+            }
+        }
     }
 
     companion object {
@@ -99,34 +163,42 @@ class WarpWidget : AppWidgetProvider() {
 }
 
 class WarpTile : TileService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var click: Job? = null
+
     override fun onStartListening() {
         super.onStartListening()
         qsTile?.apply {
-            state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            state = if (active && hasVpnConsent()) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             updateTile()
         }
     }
 
     override fun onClick() {
-        if (isLocked) unlockAndRun(::toggleOrOpen) else toggleOrOpen()
+        if (isLocked) unlockAndRun(::toggleTile) else toggleTile()
     }
 
-    private fun toggleOrOpen() {
-        if (
-            VpnService.prepare(this) != null ||
-                warped.repository.data.value?.profiles?.isEmpty() == true
-        ) {
-            TileServiceCompat.startActivityAndCollapse(
-                this,
-                PendingIntentActivityWrapper(
-                    this,
-                    4,
-                    openActivity(),
-                    PendingIntent.FLAG_UPDATE_CURRENT,
-                    false,
-                ),
-            )
-        } else toggle()
+    private fun toggleTile() {
+        if (click?.isActive == true) return
+        click = scope.launch {
+            toggleOrOpen {
+                TileServiceCompat.startActivityAndCollapse(
+                    this@WarpTile,
+                    PendingIntentActivityWrapper(
+                        this@WarpTile,
+                        4,
+                        openActivity(),
+                        PendingIntent.FLAG_UPDATE_CURRENT,
+                        false,
+                    ),
+                )
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
     companion object {

@@ -1,7 +1,12 @@
 package org.openwarpkit.warped.storage
 
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -9,10 +14,15 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.openwarpkit.warped.subscription.SubscriptionImporter
 
-class WarpRepository(directory: File) {
+class WarpRepository
+internal constructor(
+    private val vault: WarpVault,
+    private val importer: SubscriptionImporter = SubscriptionImporter(),
+) {
+    constructor(directory: File) : this(ProfileVault(directory))
+
     private val mutex = Mutex()
-    private val vault = ProfileVault(directory)
-    private val importer = SubscriptionImporter()
+    private val imports = ConcurrentHashMap<String, CompletableDeferred<Result<String>>>()
     private val latest = MutableStateFlow<WarpData?>(null)
     val data = latest.asStateFlow()
 
@@ -26,6 +36,7 @@ class WarpRepository(directory: File) {
             mutex.withLock {
                 val before = latest.value ?: vault.load()
                 val after = transform(before)
+                currentCoroutineContext().ensureActive()
                 if (before != after) vault.save(after)
                 latest.value = after
                 after
@@ -33,20 +44,46 @@ class WarpRepository(directory: File) {
         }
 
     suspend fun add(input: String): String {
-        val original = read().subscriptions.firstOrNull { it.url == input.trim() }
-        val item = importer.importSource(input, original)
-        change { current ->
-            check(original == null || original in current.subscriptions)
-            current.put(item)
+        val url = importer.sourceUrl(input)?.toExternalForm()
+        if (url == null) {
+            val item = importer.importSource(input)
+            change { it.put(item) }
+            return item.id
         }
-        return item.id
+        val pending = CompletableDeferred<Result<String>>()
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val shared = imports.putIfAbsent(url, pending) ?: break
+            val result = shared.await()
+            if (result.exceptionOrNull() !is CancellationException) return result.getOrThrow()
+        }
+        val result = runCatching { publish(input, url) }
+        imports.remove(url, pending)
+        pending.complete(result)
+        return result.getOrThrow()
     }
 
-    suspend fun refresh(id: String) {
-        val source = read().subscriptions.firstOrNull { it.id == id } ?: return
+    private suspend fun publish(input: String, url: String): String {
+        val original = read().subscriptions.firstOrNull { it.url == url }
+        val item = importer.importSource(input, original)
+        val published = change { current ->
+            val existing = current.subscriptions.firstOrNull { it.url == url }
+            check(original == null || original == existing)
+            if (existing != null && original == null) current else current.put(item)
+        }
+        return published.subscriptions.first { it.url == url }.id
+    }
+
+    suspend fun refresh(id: String) = refresh(id, scheduled = false)
+
+    internal suspend fun refresh(id: String, scheduled: Boolean) {
+        val saved = read()
+        if (scheduled && !saved.settings.refreshSubscriptions) return
+        val source = saved.subscriptions.firstOrNull { it.id == id } ?: return
         val refreshed = importer.refresh(source)
         change { current ->
-            if (source in current.subscriptions) current.put(refreshed) else current
+            if (scheduled && !current.settings.refreshSubscriptions) current
+            else if (source in current.subscriptions) current.put(refreshed) else current
         }
     }
 }

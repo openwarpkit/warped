@@ -5,14 +5,23 @@ import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import com.wgtunnel.hevtunnel.TProxyService
 import java.io.File
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
-internal class TunBridge(private val service: VpnService) : AutoCloseable {
+internal class TunBridge(private val service: VpnService) : AutoCloseable, TunnelForwarder {
+    private data class Plan(val name: String, val dns: List<String>, val excludedApps: Set<String>)
+
+    private var plan: Plan? = null
     private var descriptor: ParcelFileDescriptor? = null
     private var forwarding = false
 
     fun establish(name: String, dns: List<String>, excludedApps: Set<String>) {
         stopForwarding()
+        install(Plan(name, dns.toList(), excludedApps.toSet()), active = false)
+    }
+
+    private fun install(next: Plan, active: Boolean) {
+        val (name, dns, excludedApps) = next
         val builder =
             service
                 .Builder()
@@ -24,7 +33,13 @@ internal class TunBridge(private val service: VpnService) : AutoCloseable {
                 .addRoute("::", 0)
                 .setBlocking(false)
                 .addDisallowedApplication(service.packageName)
-        for (address in dns) builder.addDnsServer(address)
+        if (active) {
+            require(dns.isNotEmpty())
+            for (address in dns) builder.addDnsServer(address)
+        } else {
+            val pending = pendingDns(dns)
+            builder.addRoute(pending, 32).addDnsServer(pending)
+        }
         for (app in excludedApps - service.packageName) {
             try {
                 builder.addDisallowedApplication(app)
@@ -32,16 +47,94 @@ internal class TunBridge(private val service: VpnService) : AutoCloseable {
                 continue
             }
         }
+        val fresh = checkNotNull(builder.establish())
         val old = descriptor
-        descriptor = checkNotNull(builder.establish())
+        descriptor = fresh
+        plan = next
         old?.close()
     }
 
-    suspend fun forward(port: Int) {
+    override fun prepareReconnect() {
+        check(!forwarding)
+        install(checkNotNull(plan), active = false)
+    }
+
+    override suspend fun forward(port: Int) {
         check(!forwarding)
         require(port in 1..65535)
+        currentCoroutineContext().ensureActive()
         val file = File(service.cacheDir, "socks-tunnel.yml")
-        file.writeText(
+        file.writeText(socksConfig(port))
+        currentCoroutineContext().ensureActive()
+        install(checkNotNull(plan), active = true)
+        val fd = checkNotNull(descriptor).fd
+        startForwarder(
+            start = { TProxyService.TProxyStartService(file.absolutePath, fd) },
+            running = { TProxyService.TProxyIsRunning() },
+            stop = { check(TProxyService.TProxyStopService()) },
+        )
+        forwarding = true
+    }
+
+    override fun counters(): Pair<Long, Long> {
+        check(forwarding && TProxyService.TProxyIsRunning())
+        val stats = TProxyService.TProxyGetStats()
+        return (stats?.getOrNull(1) ?: 0L) to (stats?.getOrNull(3) ?: 0L)
+    }
+
+    override fun stopForwarding() {
+        if (!forwarding) return
+        try {
+            check(TProxyService.TProxyStopService())
+        } finally {
+            forwarding = false
+        }
+    }
+
+    override fun close() {
+        try {
+            stopForwarding()
+        } finally {
+            val old = descriptor
+            descriptor = null
+            plan = null
+            old?.close()
+        }
+    }
+
+    internal companion object {
+        internal suspend fun startForwarder(
+            start: () -> Boolean,
+            running: () -> Boolean,
+            stop: () -> Unit,
+        ) {
+            val context = currentCoroutineContext()
+            context.ensureActive()
+            check(start())
+            try {
+                context.ensureActive()
+                check(running()) { "TUN_START" }
+                context.ensureActive()
+            } catch (failure: Throwable) {
+                try {
+                    stop()
+                } catch (cleanup: Throwable) {
+                    failure.addSuppressed(cleanup)
+                }
+                throw failure
+            }
+        }
+
+        private const val MTU = 1280
+        private const val V4 = "192.0.2.2"
+        private const val V6 = "2001:db8::2"
+
+        internal fun pendingDns(servers: List<String>): String =
+            (1..6).firstNotNullOf { n ->
+                "192.0.2.$n".takeIf { it != V4 && it !in servers }
+            }
+
+        internal fun socksConfig(port: Int): String =
             """
             misc:
               task-stack-size: 24576
@@ -54,42 +147,6 @@ internal class TunBridge(private val service: VpnService) : AutoCloseable {
               port: $port
               udp: 'udp'
             """
-                .trimIndent(),
-        )
-        check(TProxyService.TProxyStartService(file.absolutePath, checkNotNull(descriptor).fd))
-        forwarding = true
-        repeat(50) {
-            if (TProxyService.TProxyIsRunning()) return
-            delay(20)
-        }
-        error("TUN_START")
-    }
-
-    fun counters(): Pair<Long, Long> {
-        check(forwarding && TProxyService.TProxyIsRunning())
-        val stats = TProxyService.TProxyGetStats()
-        return (stats?.getOrNull(1) ?: 0L) to (stats?.getOrNull(3) ?: 0L)
-    }
-
-    fun stopForwarding() {
-        if (forwarding) {
-            TProxyService.TProxyStopService()
-            forwarding = false
-        }
-    }
-
-    override fun close() {
-        try {
-            stopForwarding()
-        } finally {
-            descriptor?.close()
-            descriptor = null
-        }
-    }
-
-    private companion object {
-        const val MTU = 1280
-        const val V4 = "192.0.2.2"
-        const val V6 = "2001:db8::2"
+                .trimIndent()
     }
 }

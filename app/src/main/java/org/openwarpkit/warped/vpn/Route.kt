@@ -1,5 +1,7 @@
 package org.openwarpkit.warped.vpn
 
+import org.openwarpkit.warped.model.Handshake
+import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.subscription.SubscriptionServer
@@ -48,7 +50,7 @@ internal class UplinkTracker {
 }
 
 internal sealed interface Request {
-    data class Manual(val profileId: String, val network: Long) : Request
+    data class Manual(val profileId: String?, val network: Long) : Request
 
     data class Pause(val network: Long) : Request
 
@@ -59,6 +61,44 @@ internal sealed interface Request {
     data object Default : Request
 }
 
+internal data class VpnStart(val request: Request, val startId: Int, val attempt: Int = startId)
+
+internal data class PreviousStart(
+    val boot: Int,
+    val startId: Int,
+    val network: Long?,
+    val paused: Boolean,
+) {
+    fun resolve(
+        request: Request,
+        currentBoot: Int,
+        id: Int,
+        redelivery: Boolean,
+        restore: Boolean,
+    ): Request? {
+        val sameBoot = currentBoot >= 0 && boot == currentBoot
+        if (redelivery && (!sameBoot || id != startId)) return null
+        if (sameBoot && network != null) {
+            if (paused && (restore || redelivery || request == Request.Boot)) {
+                return Request.Pause(network)
+            }
+            if (redelivery && request is Request.Manual) return request.copy(network = network)
+        }
+        return request
+    }
+}
+
+internal fun VpnStart?.next(request: Request, startId: Int, phase: Phase): VpnStart =
+    if (
+        this != null &&
+            request is Request.Manual &&
+            this.request == request &&
+            phase != Phase.IDLE &&
+            phase != Phase.FAILED
+    )
+        copy(startId = startId)
+    else VpnStart(request, startId)
+
 internal data class Route(
     val profile: WarpProfile?,
     val server: SubscriptionServer?,
@@ -66,7 +106,10 @@ internal data class Route(
     val excludedApps: Set<String>,
     val blockOutside: Boolean,
     val monitor: Boolean,
-)
+) {
+    val missingServer: Boolean
+        get() = profile?.handshake == Handshake.SUBSCRIPTION && server == null
+}
 
 internal fun WarpData.route(request: Request, network: Uplink): Route {
     val enabled =
@@ -81,7 +124,8 @@ internal fun WarpData.route(request: Request, network: Uplink): Route {
             is Request.Manual ->
                 if (settings.autoConnect && request.network != network.id) {
                     defaultProfile.takeIf { enabled }
-                } else profiles.find { it.id == request.profileId }
+                } else if (request.profileId == null) defaultProfile
+                else profiles.find { it.id == request.profileId }
             is Request.Pause -> defaultProfile.takeIf { request.network != network.id && enabled }
             Request.Default -> defaultProfile
             Request.Auto -> defaultProfile.takeIf { enabled }
@@ -91,7 +135,7 @@ internal fun WarpData.route(request: Request, network: Uplink): Route {
 
     return Route(
         profile,
-        profile?.let(::server),
+        profile?.let(::server)?.copy(name = ""),
         network,
         settings.excludedApps,
         settings.killSwitch,

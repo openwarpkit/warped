@@ -1,8 +1,17 @@
 package org.openwarpkit.warped.subscription
 
 import java.net.URI
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.boolean
@@ -28,6 +37,7 @@ class XrayHandshakeHelperTest {
         var result =
             """{"outbounds":[{"protocol":"trojan","tag":"discard","settings":{"address":"edge.example.org","port":443,"password":"test secret"},"streamSettings":{"security":"tls"}}]}"""
         var starting: () -> Unit = {}
+        var stopping: () -> Unit = { running = false }
         val calls = mutableListOf<String>()
 
         fun invoke(request: String): String {
@@ -55,7 +65,7 @@ class XrayHandshakeHelperTest {
                         "{}"
                     }
                     "stopXray" -> {
-                        running = false
+                        stopping()
                         "{}"
                     }
                     else -> error(method)
@@ -170,6 +180,164 @@ class XrayHandshakeHelperTest {
         engine.starting = { throw CancellationException() }
         assertThrows(CancellationException::class.java) { runBlocking { helper.start(server) } }
         assertEquals(2, engine.calls.count { it == "stopXray" })
+        assertFalse(engine.running)
+    }
+
+    @Test
+    fun cancellingBlockedNativeStartReleasesBeforeRetry() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val engine = Engine()
+        val helper = XrayHandshakeHelper(engine::invoke)
+        val published = CompletableDeferred<Unit>()
+        engine.starting = {
+            entered.complete(Unit)
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        try {
+            val pending =
+                async(Dispatchers.IO) {
+                    helper.start(server)
+                    published.complete(Unit)
+                }
+            withTimeout(5_000) { entered.await() }
+            pending.cancel()
+            release.countDown()
+            withTimeout(5_000) { pending.cancelAndJoin() }
+            assertFalse(published.isCompleted)
+            assertFalse(engine.running)
+            assertEquals(1, engine.calls.count { it == "stopXray" })
+            helper.start(server)
+            assertTrue(engine.running)
+        } finally {
+            release.countDown()
+            helper.stop()
+        }
+        assertFalse(engine.running)
+        assertEquals(2, engine.calls.count { it == "stopXray" })
+    }
+
+    @Test
+    fun cancellingAContenderNeverWaitsForOrStopsTheCurrentOwner() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val engine = Engine()
+        val owner = XrayHandshakeHelper(engine::invoke)
+        val contender = XrayHandshakeHelper(engine::invoke)
+        engine.starting = {
+            entered.complete(Unit)
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        try {
+            val first = async { owner.start(server) }
+            withTimeout(5_000) { entered.await() }
+            withContext(Dispatchers.IO) {
+                val second = async(start = CoroutineStart.UNDISPATCHED) { contender.start(server) }
+                withTimeout(5_000) { second.cancelAndJoin() }
+            }
+            release.countDown()
+            first.await()
+            contender.stop()
+            assertTrue(engine.running)
+            assertEquals(1, engine.calls.count { it == "runXray" })
+            assertFalse("stopXray" in engine.calls)
+        } finally {
+            release.countDown()
+            owner.stop()
+        }
+        assertFalse(engine.running)
+    }
+
+    @Test
+    fun stopMustConfirmShutdownAndCanBeRetriedByTheSameOwner() = runBlocking {
+        val engine = Engine()
+        val helper = XrayHandshakeHelper(engine::invoke)
+        helper.start(server)
+        engine.stopping = {}
+        try {
+            val error = runCatching { helper.stop() }.exceptionOrNull() as SubscriptionException
+            assertEquals(SubscriptionError.ENGINE_FAILED, error.reason)
+            assertTrue(engine.running)
+        } finally {
+            engine.stopping = { engine.running = false }
+            helper.stop()
+        }
+        assertFalse(engine.running)
+        assertEquals(2, engine.calls.count { it == "stopXray" })
+    }
+
+    @Test
+    fun failedTeardownCannotLeakIntoTheNextSession() = runBlocking {
+        for (stopped in listOf(true, false)) {
+            val engine = Engine()
+            val first = XrayHandshakeHelper(engine::invoke)
+            val second = XrayHandshakeHelper(engine::invoke)
+            try {
+                first.start(server)
+                engine.stopping = {
+                    engine.running = !stopped
+                    error(server.link)
+                }
+                val failure =
+                    runCatching { first.stop() }.exceptionOrNull() as SubscriptionException
+                assertEquals(SubscriptionError.ENGINE_FAILED, failure.reason)
+                assertNull(failure.cause)
+                assertFalse(failure.toString().contains(server.link))
+                if (!stopped) {
+                    second.stop()
+                    assertTrue(engine.running)
+                    assertEquals(1, engine.calls.count { it == "stopXray" })
+                    val retry =
+                        runCatching { second.start(server) }.exceptionOrNull()
+                            as SubscriptionException
+                    assertEquals(SubscriptionError.ENGINE_FAILED, retry.reason)
+                    assertEquals(1, engine.calls.count { it == "runXray" })
+                }
+                engine.stopping = { engine.running = false }
+                engine.starting = {
+                    assertEquals(if (stopped) 1 else 3, engine.calls.count { it == "stopXray" })
+                }
+                second.start(server)
+                first.stop()
+                assertTrue(engine.running)
+                assertEquals(2, engine.calls.count { it == "runXray" })
+            } finally {
+                engine.stopping = { engine.running = false }
+                first.stop()
+                second.stop()
+            }
+            assertFalse(engine.running)
+        }
+    }
+
+    @Test
+    fun aBadStopConfirmationBlocksNewOwnershipUntilTheStateIsKnown() = runBlocking {
+        val engine = Engine()
+        var invalidateState = false
+        val first = XrayHandshakeHelper { payload ->
+            if (invalidateState && payload.contains("getXrayState")) {
+                """{"success":true,"data":{}}"""
+            } else engine.invoke(payload)
+        }
+        val second = XrayHandshakeHelper(engine::invoke)
+        try {
+            first.start(server)
+            invalidateState = true
+            val error = runCatching { first.stop() }.exceptionOrNull() as SubscriptionException
+            assertEquals(SubscriptionError.ENGINE_FAILED, error.reason)
+            assertFalse(engine.running)
+            assertTrue(runCatching { second.start(server) }.isFailure)
+            assertEquals(1, engine.calls.count { it == "runXray" })
+            invalidateState = false
+            second.start(server)
+            first.stop()
+            assertTrue(engine.running)
+            assertEquals(1, engine.calls.count { it == "stopXray" })
+        } finally {
+            invalidateState = false
+            first.stop()
+            second.stop()
+        }
         assertFalse(engine.running)
     }
 

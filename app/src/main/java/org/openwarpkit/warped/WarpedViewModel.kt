@@ -2,19 +2,21 @@ package org.openwarpkit.warped
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
-import android.net.VpnService
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.openwarpkit.warped.control.SubscriptionRefresh
 import org.openwarpkit.warped.control.WarpWidget
+import org.openwarpkit.warped.control.hasVpnConsent
 import org.openwarpkit.warped.engine.AetherEngine
 import org.openwarpkit.warped.model.AppEntry
 import org.openwarpkit.warped.model.ImportedSource
@@ -25,12 +27,83 @@ import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpSettings
 import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.storage.WarpData
+import org.openwarpkit.warped.storage.WarpRepository
+import org.openwarpkit.warped.ui.control
 import org.openwarpkit.warped.vpn.WarpVpnService
 
 internal sealed interface Approval {
     data class Connect(val id: String) : Approval
 
-    data class Settings(val value: WarpSettings) : Approval
+    data class Settings(val previous: WarpSettings, val value: WarpSettings) : Approval {
+        val required: Boolean
+            get() =
+                (!previous.killSwitch && value.killSwitch) ||
+                    (!previous.autoConnect && value.autoConnect) ||
+                    (!previous.onBoot && value.onBoot)
+
+        fun applyTo(current: WarpSettings): WarpSettings =
+            current.copy(
+                killSwitch =
+                    if (previous.killSwitch != value.killSwitch) value.killSwitch
+                    else current.killSwitch,
+                autoConnect =
+                    if (previous.autoConnect != value.autoConnect) value.autoConnect
+                    else current.autoConnect,
+                onBoot = if (previous.onBoot != value.onBoot) value.onBoot else current.onBoot,
+            )
+    }
+}
+
+internal class PendingApproval {
+    private var action: Approval? = null
+
+    fun begin(next: Approval, state: WarpedState): Boolean {
+        if (action != null || state.busy) return false
+        when (next) {
+            is Approval.Connect -> {
+                val control =
+                    state.profiles.find { it.id == next.id }?.control(state) ?: return false
+                if (control.checked || !control.enabled) return false
+            }
+            is Approval.Settings ->
+                if (!next.required || next.previous != state.settings) return false
+        }
+        action = next
+        return true
+    }
+
+    fun take(): Approval? = action.also { action = null }
+}
+
+internal class VpnStartup {
+    private val cold = AtomicBoolean(true)
+
+    fun restore(
+        settings: WarpSettings,
+        running: Boolean,
+        error: MutableStateFlow<Int?>,
+        hasConsent: () -> Boolean,
+        applySettings: () -> Unit,
+    ) {
+        val first = cold.getAndSet(false)
+        val monitor = settings.autoConnect || settings.killSwitch
+        if (!monitor && !settings.onBoot) return
+        if (!hasConsent()) {
+            if (first) error.compareAndSet(null, R.string.vpn_permission_required)
+            return
+        }
+        if (monitor && !running) applySettings()
+    }
+}
+
+private val vpnStartup = VpnStartup()
+
+internal suspend fun WarpRepository.startupSettings(
+    discoverCapabilities: suspend () -> Unit,
+): WarpSettings {
+    read()
+    discoverCapabilities()
+    return checkNotNull(data.value).settings
 }
 
 class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
@@ -38,7 +111,7 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
     private val repo = application.repository
     private val ui = MutableStateFlow(WarpedState(busy = true))
     val state = ui.asStateFlow()
-    internal var pending: Approval? = null
+    private val pending = PendingApproval()
     private var requests = 0
 
     init {
@@ -58,18 +131,20 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
             application.error.collect { error -> ui.update { it.copy(errorRes = error) } }
         }
         viewModelScope.launch { repo.data.filterNotNull().collect(::display) }
-        operation(R.string.warped_load_failed) {
-            val saved = repo.read()
-            val supportsManual = withContext(Dispatchers.IO) { AetherEngine.supportsManualNoise() }
-            ui.update { it.copy(manualAvailable = supportsManual) }
-            display(saved)
-            SubscriptionRefresh.schedule(application, saved.settings.refreshSubscriptions)
-            if (
-                (saved.settings.autoConnect || saved.settings.killSwitch) &&
-                    !application.serviceRunning &&
-                    VpnService.prepare(application) == null
-            )
-                WarpVpnService.apply(application)
+        operation(R.string.warped_load_failed, clearPrevious = false) {
+            val settings = repo.startupSettings {
+                val supported = withContext(Dispatchers.IO) { AetherEngine.supportsManualNoise() }
+                ui.update { it.copy(manualAvailable = supported) }
+            }
+            SubscriptionRefresh.schedule(application, settings.refreshSubscriptions)
+            vpnStartup.restore(
+                settings,
+                application.serviceRunning,
+                application.error,
+                application::hasVpnConsent,
+            ) {
+                WarpVpnService.restore(application)
+            }
         }
     }
 
@@ -85,8 +160,12 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
         WarpWidget.refresh(application)
     }
 
-    private fun operation(message: Int = R.string.warped_save_failed, job: suspend () -> Unit) {
-        clearError()
+    private fun operation(
+        message: Int = R.string.warped_save_failed,
+        clearPrevious: Boolean = true,
+        job: suspend () -> Unit,
+    ) {
+        if (clearPrevious) clearError()
         requests++
         ui.update { it.copy(busy = true) }
         viewModelScope.launch {
@@ -107,19 +186,28 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
         application.error.value = message
     }
 
+    internal fun beginApproval(next: Approval): Boolean = pending.begin(next, ui.value)
+
     fun denied() {
-        pending = null
-        fail(R.string.vpn_permission_required)
+        if (pending.take() != null) fail(R.string.vpn_permission_required)
     }
 
-    fun approved() {
-        val action = pending
-        pending = null
-        when (action) {
-            is Approval.Connect -> connect(action.id)
-            is Approval.Settings -> saveSettings(action.value)
-            null -> Unit
+    fun approved(): Boolean {
+        val current = ui.value
+        when (val action = pending.take() ?: return false) {
+            is Approval.Connect -> {
+                val profile = current.profiles.find { it.id == action.id } ?: return false
+                val control = profile.control(current)
+                if (control.checked || !control.enabled) return false
+                connect(action.id)
+            }
+            is Approval.Settings -> {
+                val next = action.applyTo(current.settings)
+                if ((next.autoConnect || next.onBoot) && current.profiles.isEmpty()) return false
+                saveSettings(next)
+            }
         }
+        return true
     }
 
     override fun connect(id: String) {
@@ -127,7 +215,10 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
         WarpVpnService.connect(application, id)
     }
 
-    override fun disconnect() = WarpVpnService.disconnect(application)
+    override fun disconnect() {
+        pending.take()
+        WarpVpnService.disconnect(application)
+    }
 
     override fun saveProfile(profile: WarpProfile) = operation {
         if (
@@ -160,7 +251,8 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
             SubscriptionRefresh.schedule(application, settings.refreshSubscriptions)
         }
         if (
-            application.status.value.phase in setOf(Phase.IDLE, Phase.FAILED) &&
+            application.hasVpnConsent() &&
+                application.status.value.phase in setOf(Phase.IDLE, Phase.FAILED) &&
                 (settings.autoConnect != old.autoConnect ||
                     settings.killSwitch != old.killSwitch ||
                     settings.autoConnect &&
@@ -181,7 +273,7 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
     override fun importSubscription(input: String) =
         operation(R.string.warped_add_subscription_failed) {
             val id = repo.add(input)
-            display(repo.read())
+            ui.first { it.subscriptions == repo.data.value?.subscriptions }
             ui.update {
                 it.copy(lastImported = ImportedSource(id, (it.lastImported?.serial ?: 0L) + 1))
             }

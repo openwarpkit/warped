@@ -23,3 +23,8 @@ dependencyResolutionManagement {
 rootProject.name = "Warped"
 
 include(":app")
+
+if (providers.gradleProperty("warpedDnsLab").orNull == "true") {
+    include(":dnsprobe")
+    project(":dnsprobe").projectDir = file("qa/dns")
+}

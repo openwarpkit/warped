@@ -1,6 +1,5 @@
 package org.openwarpkit.warped
 
-import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
 import android.net.VpnService
@@ -89,13 +88,11 @@ class OfflineVpnServiceTest {
                             ?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
                 }
             }
+            var dismissed = false
             await {
-                if (
-                    automation.rootInActiveWindow?.packageName == "com.android.permissioncontroller"
-                ) {
-                    automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                }
-                application.status.value.phase in setOf(Phase.RECONNECTING, Phase.FAILED)
+                if (!dismissed) dismissed = automation.denyFixturePermission()
+                application.status.value.phase in setOf(Phase.RECONNECTING, Phase.FAILED) &&
+                    automation.rootInActiveWindow?.packageName == context.packageName
             }
             assertNull(VpnService.prepare(context))
             assertEquals(VpnStatus(profile.id, Phase.RECONNECTING), application.status.value)

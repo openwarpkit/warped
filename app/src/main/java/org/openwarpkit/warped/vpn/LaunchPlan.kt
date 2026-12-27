@@ -54,7 +54,9 @@ internal fun WarpProfile.plan(
                     IpMode.DUAL -> "--dual"
                 },
             )
-            option("--dns", dnsAddresses().joinToString(","))
+            val resolvers = dnsAddresses()
+            option("--dns", resolvers.joinToString(","))
+            option("--route-block", "${TunBridge.pendingDns(resolvers)}/32")
             if (noise != Noise.MANUAL) option("--noize", noise.name.lowercase())
             add("--no-profile-retry")
             add(

@@ -65,6 +65,22 @@ internal class WarpedNavigation : ViewModel() {
     var editor by mutableStateOf<ProfileDraft?>(null)
     var exclusions by mutableStateOf<Set<String>?>(null)
     var importing by mutableStateOf<SubscriptionDraft?>(null)
+    private var scanKey: Any? = null
+
+    fun startScan(): Boolean {
+        val draft = importing ?: return false
+        if (scanKey != null) return false
+        scanKey = draft.scanKey
+        return true
+    }
+
+    fun acceptsScan(): Boolean = scanKey != null && scanKey === importing?.scanKey
+
+    fun finishScan(): SubscriptionDraft? {
+        val draft = importing.takeIf { acceptsScan() }
+        scanKey = null
+        return draft
+    }
 
     fun edit(profile: WarpProfile? = null, dns: Boolean = false, firstProfile: Boolean = false) {
         editor = ProfileDraft(profile, dns, firstProfile)

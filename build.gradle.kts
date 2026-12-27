@@ -16,6 +16,7 @@ fun KtfmtBaseTask.useRepoKotlinSources() {
     include(
         "app/src/**/*.kt",
         "app/build.gradle.kts",
+        "qa/dns/build.gradle.kts",
         "*.gradle.kts",
         "xray/*.gradle.kts",
         "gradle/*.gradle.kts",

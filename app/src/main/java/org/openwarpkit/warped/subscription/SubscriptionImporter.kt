@@ -8,28 +8,31 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class SubscriptionImporter
 internal constructor(
+    private val timeoutMillis: Long = 30_000,
     private val download: suspend (URL) -> String,
 ) {
-    constructor() : this(::downloadSubscription)
+    constructor() : this(download = { downloadSubscription(it) })
+
+    internal fun sourceUrl(input: String): URL? {
+        if (input.length > MAX_BYTES) throw SubscriptionException(SubscriptionError.TOO_LARGE)
+        val source = input.trim { it.isWhitespace() || it == '\uFEFF' }
+        if (source.isEmpty()) throw SubscriptionException(SubscriptionError.INVALID_SOURCE)
+        return if (source.startsWith("https://", ignoreCase = true) && !source.contains('\n')) {
+            subscriptionUrl(source)
+        } else null
+    }
 
     suspend fun importSource(input: String, previous: Subscription? = null): Subscription =
         withContext(Dispatchers.Default) {
             checkSize(input)
-            val source = input.trim().removePrefix("\uFEFF").trim()
-            if (source.isEmpty()) throw SubscriptionException(SubscriptionError.INVALID_SOURCE)
-
-            val url =
-                if (source.startsWith("https://", ignoreCase = true) && !source.contains('\n')) {
-                    subscriptionUrl(source)
-                } else {
-                    null
-                }
-            val servers = parseServers(if (url == null) source else fetch(url))
+            val url = sourceUrl(input)
+            val servers = parseServers(if (url == null) input else fetch(url))
             val selectedId =
                 if (previous == null) servers.singleOrNull()?.id
                 else previous.selectedId?.takeIf { selected -> servers.any { it.id == selected } }
@@ -45,7 +48,7 @@ internal constructor(
 
     private suspend fun fetch(url: URL): String =
         try {
-            withTimeoutOrNull(30_000) { download(url) }
+            withTimeoutOrNull(timeoutMillis) { download(url) }
                 ?: throw SubscriptionException(SubscriptionError.DOWNLOAD_FAILED)
         } catch (e: CancellationException) {
             throw e
@@ -69,7 +72,7 @@ internal constructor(
 
     private suspend fun parseServers(text: String): List<SubscriptionServer> {
         checkSize(text)
-        val raw = text.trim().removePrefix("\uFEFF").trim()
+        val raw = text.trim { it.isWhitespace() || it == '\uFEFF' }
         val decoded =
             if ("://" in raw) raw
             else {
@@ -101,9 +104,13 @@ private const val MAX_BYTES = 2 * 1024 * 1024
 private const val MAX_SERVERS = 2_048
 internal const val MAX_LINK_LENGTH = 16 * 1024
 
-private suspend fun downloadSubscription(url: URL): String =
-    withContext(Dispatchers.IO) {
-        val connection = url.openConnection() as HttpsURLConnection
+internal suspend fun downloadSubscription(
+    url: URL,
+    open: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
+): String {
+    val context = currentCoroutineContext()
+    return runInterruptible(Dispatchers.IO) {
+        val connection = open(url)
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
@@ -114,14 +121,15 @@ private suspend fun downloadSubscription(url: URL): String =
             if (connection.responseCode != 200) {
                 throw SubscriptionException(SubscriptionError.DOWNLOAD_FAILED)
             }
-            if (connection.contentLengthLong > MAX_BYTES) {
+            val expected = connection.contentLengthLong
+            if (expected > MAX_BYTES) {
                 throw SubscriptionException(SubscriptionError.TOO_LARGE)
             }
             connection.inputStream.use { stream ->
                 val result = ByteArrayOutputStream()
                 val buffer = ByteArray(8192)
                 while (true) {
-                    currentCoroutineContext().ensureActive()
+                    context.ensureActive()
                     val n = stream.read(buffer)
                     if (n < 0) break
                     if (n > MAX_BYTES - result.size()) {
@@ -129,9 +137,13 @@ private suspend fun downloadSubscription(url: URL): String =
                     }
                     result.write(buffer, 0, n)
                 }
+                if (expected >= 0 && result.size().toLong() != expected) {
+                    throw SubscriptionException(SubscriptionError.DOWNLOAD_FAILED)
+                }
                 result.toByteArray().decodeToString(throwOnInvalidSequence = true)
             }
         } finally {
             connection.disconnect()
         }
     }
+}

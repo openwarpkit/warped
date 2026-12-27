@@ -12,13 +12,19 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import kotlinx.serialization.json.Json
 
-internal class ProfileVault(directory: File) {
+internal interface WarpVault {
+    fun load(): WarpData
+
+    fun save(data: WarpData)
+}
+
+internal class ProfileVault(directory: File) : WarpVault {
     private val file = AtomicFile(File(directory, "profiles.bin"))
     private val store by lazy {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     }
 
-    fun load(): WarpData {
+    override fun load(): WarpData {
         val bytes =
             try {
                 file.readFully()
@@ -29,7 +35,7 @@ internal class ProfileVault(directory: File) {
         return VaultFormat.decode(bytes, checkNotNull(key()))
     }
 
-    fun save(data: WarpData) {
+    override fun save(data: WarpData) {
         val bytes = VaultFormat.encode(data, key() ?: createKey())
         val stream = file.startWrite()
         try {

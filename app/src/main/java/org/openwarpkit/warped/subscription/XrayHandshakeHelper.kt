@@ -13,7 +13,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -24,10 +26,19 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import libXray.LibXray
 
-class XrayHandshakeHelper internal constructor(private val invoke: (String) -> String) {
+internal interface HandshakeHelper {
+    suspend fun start(server: SubscriptionServer): String
+
+    suspend fun stop()
+}
+
+class XrayHandshakeHelper internal constructor(private val invoke: (String) -> String) :
+    HandshakeHelper {
     constructor() : this({ LibXray.invoke(it) })
 
-    private class Session(val owner: XrayHandshakeHelper)
+    private class Session(val owner: XrayHandshakeHelper) {
+        var stopPending = false
+    }
 
     private companion object {
         val mutex = Mutex()
@@ -35,11 +46,19 @@ class XrayHandshakeHelper internal constructor(private val invoke: (String) -> S
         val random = SecureRandom()
     }
 
-    suspend fun start(server: SubscriptionServer): String {
+    override suspend fun start(server: SubscriptionServer): String {
         val session = Session(this)
+        var claimed = false
         try {
             return withContext(Dispatchers.IO) {
                 mutex.withLock {
+                    currentCoroutineContext().ensureActive()
+                    active
+                        ?.takeIf { it.stopPending }
+                        ?.let { previous ->
+                            if (previous.owner.running()) previous.owner.stopLocked(previous)
+                            else active = null
+                        }
                     if (active != null || running()) {
                         throw SubscriptionException(SubscriptionError.ALREADY_RUNNING)
                     }
@@ -57,15 +76,20 @@ class XrayHandshakeHelper internal constructor(private val invoke: (String) -> S
                     val config = config(outbound, port, user, password)
                     currentCoroutineContext().ensureActive()
                     active = session
+                    claimed = true
                     call("runXray", buildJsonObject { put("xrayJson", config.toString()) })
                     check(running())
+                    currentCoroutineContext().ensureActive()
                     "socks5://$user:$password@127.0.0.1:$port"
                 }
             }
         } catch (failure: Throwable) {
-            try {
-                release(session)
-            } catch (_: SubscriptionException) {}
+            if (claimed) {
+                try {
+                    release(session)
+                } catch (_: SubscriptionException) {}
+            }
+            if (failure is Exception) currentCoroutineContext().ensureActive()
             when (failure) {
                 is CancellationException,
                 is SubscriptionException -> throw failure
@@ -76,25 +100,31 @@ class XrayHandshakeHelper internal constructor(private val invoke: (String) -> S
         }
     }
 
-    suspend fun stop() = release(null)
+    override suspend fun stop() = release(null)
 
     private suspend fun release(session: Session?) =
         withContext(NonCancellable + Dispatchers.IO) {
             mutex.withLock {
+                val current = active ?: return@withLock
                 if (
-                    active?.owner !== this@XrayHandshakeHelper ||
-                        (session != null && active !== session)
+                    current.owner !== this@XrayHandshakeHelper ||
+                        (session != null && current !== session)
                 ) {
                     return@withLock
                 }
-                try {
-                    call("stopXray")
-                    Unit
-                } finally {
-                    active = null
-                }
+                stopLocked(current)
             }
         }
+
+    private fun stopLocked(session: Session) {
+        session.stopPending = true
+        try {
+            call("stopXray")
+        } finally {
+            if (!running()) active = null
+        }
+        if (active === session) throw SubscriptionException(SubscriptionError.ENGINE_FAILED)
+    }
 
     private fun token(): String {
         val bytes = ByteArray(24)
@@ -102,7 +132,10 @@ class XrayHandshakeHelper internal constructor(private val invoke: (String) -> S
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
-    private fun running(): Boolean = call("getXrayState").getValue("running").jsonPrimitive.boolean
+    private fun running(): Boolean =
+        (call("getXrayState")["running"] as? JsonPrimitive)
+            ?.takeUnless { it.isString }
+            ?.booleanOrNull ?: throw SubscriptionException(SubscriptionError.ENGINE_FAILED)
 
     private fun call(
         method: String,
