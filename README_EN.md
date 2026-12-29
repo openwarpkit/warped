@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/brand/warped-meteor-play-512.png" width="176" alt="Warped">
+  <img src="assets/brand/warped-meteor-github.png" width="176" height="176" alt="Warped">
 </p>
 
 <h1 align="center">Warped for Android</h1>

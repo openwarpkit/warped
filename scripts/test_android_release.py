@@ -1,4 +1,5 @@
 import re
+import struct
 import unittest
 from unittest.mock import patch
 
@@ -47,11 +48,19 @@ class AndroidReleaseTest(unittest.TestCase):
         self.assertIn("android-v0.2..HEAD", git.call_args.args)
         self.assertIn("/commit/" + "d" * 40, body)
 
+    def test_github_avatar_is_a_square_rgba_png(self):
+        with (release.ROOT / "assets/brand/warped-meteor-github.png").open("rb") as avatar:
+            header = avatar.read(26)
+        self.assertEqual(header[12:16], b"IHDR")
+        width, height, depth, color = struct.unpack(">IIBB", header[16:26])
+        self.assertEqual(width, height)
+        self.assertEqual((depth, color), (8, 6))
+
     def test_bilingual_readmes_link_real_images_and_all_apks(self):
         for file, locale in (("README.md", "ru"), ("README_EN.md", "en")):
             body = (release.ROOT / file).read_text("utf-8")
             paths = set(re.findall(r'(?:src|srcset)="([^"]+\.png)"', body))
-            self.assertIn("assets/brand/warped-meteor-play-512.png", paths)
+            self.assertIn("assets/brand/warped-meteor-github.png", paths)
             for path in paths:
                 with (release.ROOT / path).open("rb") as image:
                     self.assertEqual(image.read(8), b"\x89PNG\r\n\x1a\n")
