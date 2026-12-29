@@ -1,3 +1,4 @@
+import re
 import unittest
 from unittest.mock import patch
 
@@ -6,7 +7,7 @@ import android_release as release
 
 class AndroidReleaseTest(unittest.TestCase):
     def test_invalid_tags_fail_before_building(self):
-        for tag in ("v0.0", "v0.1-rc1", "v1.0+debug", "v1.2.03", "v1.1000", "0.1", "v1.2\n", "v3000.1"):
+        for tag in ("v0.0", "v0.1-rc1", "v1.0+debug", "v1.2.03", "v1.1000", "v1.2\n", "v3000.1"):
             with self.subTest(tag=tag), self.assertRaises(ValueError):
                 release.resolve(tag)
 
@@ -14,7 +15,8 @@ class AndroidReleaseTest(unittest.TestCase):
         codes = [release.number(t) for t in ("v0.1", "v0.1.1", "v0.1.999", "v0.2", "v1.0")]
         self.assertEqual(codes, sorted(set(codes)))
         current = release.resolve(None)
-        self.assertEqual(release.resolve("v" + current["version"]), current)
+        for prefix in ("", "v", "android-v"):
+            self.assertEqual(release.resolve(prefix + current["version"]), current)
         self.assertGreater(current["code"], 108)
 
     @patch("android_release.git")
@@ -37,6 +39,28 @@ class AndroidReleaseTest(unittest.TestCase):
         self.assertNotIn("initial", body)
         self.assertNotIn("old", body)
         self.assertEqual(body.count("## Commits / Коммиты"), 1)
+
+    @patch("android_release.git")
+    def test_release_without_description_can_still_attach_apks(self, git):
+        git.side_effect = ["android-v0.2", "d" * 40 + " fix(android): refresh profiles"]
+        body = release.release_notes("1.234.567", "a" * 40, "")
+        self.assertIn("android-v0.2..HEAD", git.call_args.args)
+        self.assertIn("/commit/" + "d" * 40, body)
+
+    def test_bilingual_readmes_link_real_images_and_all_apks(self):
+        for file, locale in (("README.md", "ru"), ("README_EN.md", "en")):
+            body = (release.ROOT / file).read_text("utf-8")
+            paths = set(re.findall(r'(?:src|srcset)="([^"]+\.png)"', body))
+            self.assertIn("assets/brand/warped-meteor-play-512.png", paths)
+            for path in paths:
+                with (release.ROOT / path).open("rb") as image:
+                    self.assertEqual(image.read(8), b"\x89PNG\r\n\x1a\n")
+            for theme in ("light", "dark"):
+                self.assertGreaterEqual(sum(p.startswith(f"docs/screenshots/{locale}/{theme}/")
+                                            for p in paths), 6)
+            for abi in (*release.ABIS, "universal"):
+                self.assertIn(f"_{abi}.apk", body)
+            self.assertIn("SHA256SUMS", body)
 
 
 if __name__ == "__main__":

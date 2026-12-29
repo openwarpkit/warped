@@ -16,7 +16,7 @@ PACKAGE = "org.openwarpkit.warped"
 REPO = "https://github.com/openwarpkit/warped"
 FIRST_BASE = "7b10b9b3576fab0acaa04b7819430c21c31f1543"
 CERT_SHA256 = "a4996453d129acef9736b7c757a7171c3cfcfa49ec0898a2880194f32c582fe4"
-TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]{0,2})(?:\.(0|[1-9][0-9]{0,2}))?")
+TAG = re.compile(r"(?:(?:android-)?v)?(0|[1-9][0-9]*)\.(0|[1-9][0-9]{0,2})(?:\.(0|[1-9][0-9]{0,2}))?")
 LIBRARIES = {"libwarped_core.so", "libaether_cli.so", "libgojni.so", "libpsiphon.so",
              "liblyrebird.so", "libhev-socks5-tunnel.so"}
 
@@ -36,28 +36,29 @@ def git(*args):
 
 def number(tag):
     match = TAG.fullmatch(tag)
-    check(match, "Expected vMAJOR.MINOR or vMAJOR.MINOR.PATCH")
+    check(match, "Invalid Android version tag")
     major, minor, patch = map(int, match.groups("0"))
     return (major * 1000 + minor) * 1000 + patch
 
 
 def resolve(tag):
     config = tomllib.loads((ROOT / "gradle/libs.versions.toml").read_text("utf-8"))["versions"]
-    current = "v" + config["versionName"]
+    current = config["versionName"]
     tag = tag or current
     delta = number(tag) - number(current)
-    check(delta >= 0 and (delta or tag == current), "Tag conflicts with the version catalog")
+    version = tag.removeprefix("android-").removeprefix("v")
+    check(delta >= 0 and (delta or version == current), "Tag conflicts with the version catalog")
     code = int(config["versionCode"]) + delta
     check(1 <= code <= 2100000000, "Invalid version code")
     native = (ROOT / "native/build.py").read_text("utf-8")
     ref = re.search(r'^REVISION = "([a-f0-9]{40})"$', native, re.MULTILINE)
     check(ref, "Missing native revision")
-    return {"version": tag[1:], "code": code, "core": ref[1]}
+    return {"version": version, "code": code, "core": ref[1]}
 
 
 def release_notes(version, core, supplied):
     tag = "v" + version
-    previous = [t for t in git("tag", "--merged", "HEAD", "--list", "v*").splitlines()
+    previous = [t for t in git("tag", "--merged", "HEAD", "--list").splitlines()
                 if TAG.fullmatch(t) and number(t) < number(tag)]
     start = max(previous, key=number) if previous else FIRST_BASE
     commits = git("log", "--no-merges", "--format=%H %s", f"{start}..HEAD", "--",
@@ -73,9 +74,12 @@ def release_notes(version, core, supplied):
         body = body.partition("\n")[2].split("## Commits / Коммиты")[0].strip()
     if record.is_file():
         body = record.read_text("utf-8").strip()
-    check(body, "Provide a release description or a versioned release note")
-    check(len(lines) > 0, "Missing release commits")
-    return header + "\n\n" + body + "\n\n## Commits / Коммиты\n\n" + "\n".join(lines) + "\n"
+    sections = [header]
+    if body:
+        sections.append(body)
+    if lines:
+        sections.extend(["## Commits / Коммиты", "\n".join(lines)])
+    return "\n\n".join(sections) + "\n"
 
 
 def sha256(path):
