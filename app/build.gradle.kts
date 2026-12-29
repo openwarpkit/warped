@@ -61,7 +61,10 @@ android {
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = libs.versions.versionCode.get().toInt()
         versionName = libs.versions.versionName.get()
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner =
+            if (providers.gradleProperty("warpedWifiLab").orNull == "true")
+                "org.openwarpkit.warped.WifiLabRunner"
+            else "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             if (requestedAbi == null) abiFilters.addAll(setOf("arm64-v8a", "armeabi-v7a", "x86_64"))
             else abiFilters.add(requireNotNull(requestedAbi))

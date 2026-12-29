@@ -1,12 +1,19 @@
 package org.openwarpkit.warped.vpn
 
+import java.io.IOException
 import java.util.ArrayDeque
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TestTimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -48,11 +55,23 @@ class TunnelSessionTest {
     private inner class Lab(
         selected: WarpProfile = profile,
         source: SubscriptionServer? = server,
+        transport: Transport = Transport.WIFI,
     ) : TunnelForwarder, HandshakeHelper {
         val states = ArrayDeque<EngineSnapshot>()
         val actions = mutableListOf<String>()
         val requests = mutableListOf<EngineRequest>()
         val statuses = mutableListOf<VpnStatus>()
+        val backoffs = mutableListOf<Long>()
+        val clock = TestTimeSource()
+        val wifiBlocked = MutableStateFlow(false)
+        val waitingForWifi = CompletableDeferred<Unit>()
+        var wifiChecks = 0
+        var onHelperStart: (Int) -> Unit = {}
+        var onPoll: (Int) -> Unit = {}
+        var onForward: (Int) -> Unit = {}
+        var onCounters: (Int) -> Unit = {}
+        var onDetach: () -> Unit = {}
+        var onBackoff: suspend () -> Unit = {}
         var cancelOn = ""
         var stopFailures = 0
         var startError: SubscriptionError? = null
@@ -60,17 +79,21 @@ class TunnelSessionTest {
         var helperRunning = false
         override var udpHandoff = false
         private var forwarding = false
-        private val route =
-            Route(selected, source, Uplink(7, Transport.WIFI), emptySet(), false, false)
+        private var polls = 0
+        private var samples = 0
+        private val done = CompletableDeferred<Unit>()
+        private val route = Route(selected, source, Uplink(7, transport), emptySet(), false, false)
         private val engine = AetherEngine { request ->
             check(!forwarding)
             actions += "open"
             requests += request
             object : EngineSession {
-                override fun poll(): EngineSnapshot =
-                    states.removeFirst().also {
+                override fun poll(): EngineSnapshot {
+                    onPoll(++polls)
+                    return states.removeFirst().also {
                         actions += if (it.handoffComplete) "confirmed" else it.state.name
                     }
+                }
 
                 override fun stop() {
                     check(!forwarding)
@@ -85,7 +108,33 @@ class TunnelSessionTest {
 
         private var reached: (VpnStatus) -> Unit = {}
         val session =
-            TunnelSession(route, this, temp.root, temp.root.absolutePath, engine, this) {
+            TunnelSession(
+                route,
+                this,
+                temp.root,
+                temp.root.absolutePath,
+                engine,
+                this,
+                clock = clock,
+                pause = { millis ->
+                    currentCoroutineContext().ensureActive()
+                    if (done.isCompleted) awaitCancellation()
+                    if (millis >= 1_000) {
+                        check(actions.last() == "block")
+                        backoffs += millis
+                        onBackoff()
+                    }
+                    clock += millis.milliseconds
+                },
+                isWifiAccessBlocked = { wifiBlocked.value },
+                awaitWifiAccess = {
+                    check(!forwarding && !helperRunning && actions.last() == "block")
+                    check(requests.size == actions.count { it == "release" })
+                    wifiChecks++
+                    if (wifiBlocked.value) waitingForWifi.complete(Unit)
+                    wifiBlocked.first { blocked -> !blocked }
+                },
+            ) {
                 statuses += it
                 reached(it)
             }
@@ -97,6 +146,7 @@ class TunnelSessionTest {
             helperRunning = true
             helperStarts++
             actions += "startHelper"
+            onHelperStart(helperStarts)
             if (cancelOn == "start") currentCoroutineContext().cancel()
             return "socks5://user:pass$helperStarts@127.0.0.1:${15000 + helperStarts}"
         }
@@ -115,6 +165,7 @@ class TunnelSessionTest {
         override suspend fun forward(port: Int) {
             check(!forwarding && !helperRunning)
             assertEquals("127.0.0.1:$port", requests.last().bind)
+            onForward(requests.size)
             forwarding = true
             actions += "forward"
             if (cancelOn == "forward") currentCoroutineContext().cancel()
@@ -122,12 +173,15 @@ class TunnelSessionTest {
 
         override fun counters(): Pair<Long, Long> {
             check(forwarding && !helperRunning)
+            onCounters(++samples)
             return 7L to 9L
         }
 
         override fun stopForwarding() {
-            if (forwarding) actions += "detach"
+            if (!forwarding) return
+            actions += "detach"
             forwarding = false
+            onDetach()
         }
 
         override fun prepareReconnect() {
@@ -136,7 +190,6 @@ class TunnelSessionTest {
         }
 
         suspend fun untilConnected(count: Int = 1) = coroutineScope {
-            val done = CompletableDeferred<Unit>()
             reached = {
                 if (statuses.count { status -> status.phase == Phase.CONNECTED } == count)
                     done.complete(Unit)
@@ -206,6 +259,332 @@ class TunnelSessionTest {
             val urls = lab.requests.map { checkNotNull(it.option("--handshake-via")) }
             assertEquals(2, urls.distinct().size)
             assertTrue(lab.requests.all { "--no-quick-reconnect" in it.arguments })
+        }
+    }
+
+    @Test
+    fun deadForwarderRestoresOnlyAfterANewHandoff() = runBlocking {
+        val lab = Lab()
+        lab.states.addAll(listOf(handedOff, handedOff, pending, handedOff))
+        lab.onCounters = { if (it == 2) throw IllegalStateException() }
+        lab.untilConnected(2)
+        assertEquals(
+            listOf(Phase.STARTING, Phase.CONNECTED, Phase.RECONNECTING, Phase.CONNECTED),
+            lab.statuses.map { it.phase },
+        )
+        assertEquals(listOf(1_000L), lab.backoffs)
+        assertEquals(
+            listOf(
+                "detach",
+                "stop",
+                "release",
+                "block",
+                "startHelper",
+                "open",
+                "READY",
+                "confirmed",
+                "stopHelper",
+                "forward",
+            ),
+            lab.actions.dropWhile { it != "detach" }.take(10),
+        )
+        assertEquals(2, lab.requests.map { it.option("--handshake-via") }.distinct().size)
+        assertTrue(lab.requests.all { "--no-quick-reconnect" in it.arguments })
+    }
+
+    @Test
+    fun failedPollAndFailedForwarderRestartShareOneBudget() = runBlocking {
+        val lab = Lab()
+        lab.states.addAll(listOf(handedOff, handedOff, handedOff))
+        lab.onPoll = { if (it == 2) throw IOException() }
+        lab.onForward = { if (it == 2) throw IllegalStateException() }
+        lab.untilConnected(2)
+        assertEquals(listOf(1_000L, 2_000L), lab.backoffs)
+        assertEquals(3, lab.actions.count { it == "release" })
+        assertEquals(3, lab.actions.count { it == "stopHelper" })
+        assertEquals(2, lab.actions.count { it == "forward" })
+    }
+
+    @Test
+    fun interruptedRestartsKeepTheSelectedHelperAndReleaseEachCore() = runBlocking {
+        val lab = Lab()
+        lab.states.addAll(
+            listOf(
+                handedOff,
+                EngineSnapshot(EngineState.FAILED, error = "CORE_EXIT"),
+                EngineSnapshot(EngineState.FAILED, error = "CORE_HANDOFF"),
+                EngineSnapshot(EngineState.STOPPED),
+                handedOff,
+            ),
+        )
+        lab.untilConnected(2)
+        assertEquals(listOf(1_000L, 2_000L, 4_000L), lab.backoffs)
+        assertEquals(4, lab.helperStarts)
+        assertEquals(4, lab.actions.count { it == "release" })
+        assertEquals(4, lab.actions.count { it == "stopHelper" })
+        assertEquals(2, lab.actions.count { it == "forward" })
+        assertTrue(lab.requests.all { it.handoff })
+    }
+
+    @Test
+    fun reconnectPreservesDirectProxyAndPsiphonHandshakes() = runBlocking {
+        val direct = WarpProfile(name = "WARP")
+        val proxy = direct.copy(handshake = Handshake.PROXY, proxyUrl = "http://example.test:443")
+        val psiphon = direct.copy(handshake = Handshake.PSIPHON, region = "DE")
+        for ((selected, via) in listOf(direct to null, proxy to proxy.proxyUrl, psiphon to "DE")) {
+            val lab = Lab(selected, null)
+            lab.states.add(handedOff)
+            lab.states.add(EngineSnapshot(EngineState.FAILED, error = "CORE_IO"))
+            if (via != null) lab.states.add(pending)
+            lab.states.add(handedOff)
+            lab.untilConnected(2)
+            assertEquals(listOf(via, via), lab.requests.map { it.option("--handshake-via") })
+            assertEquals(via == null, "--quick-reconnect" in lab.requests.last().arguments)
+            assertEquals(0, lab.helperStarts)
+            assertEquals(2, lab.actions.count { it == "forward" })
+        }
+    }
+
+    @Test
+    fun shortConnectionsCannotResetTheRecoveryLimit() {
+        val lab = Lab()
+        repeat(4) {
+            lab.states.add(handedOff)
+            lab.states.add(EngineSnapshot(EngineState.RECONNECTING))
+        }
+        val failure = assertThrows(TunnelFailure::class.java) { runBlocking { lab.session.run() } }
+        assertEquals(R.string.warped_failed, failure.stringId)
+        assertEquals(listOf(1_000L, 2_000L, 4_000L), lab.backoffs)
+        assertEquals(3, lab.statuses.count { it.phase == Phase.RECONNECTING })
+        assertEquals(3, lab.wifiChecks)
+        assertEquals(4, lab.actions.count { it == "detach" })
+        assertEquals(4, lab.actions.count { it == "release" })
+        assertFalse(lab.helperRunning)
+    }
+
+    @Test
+    fun oneMinuteOfHealthyPollsRestoresTheRetryBudget() = runBlocking {
+        val lab = Lab()
+        lab.states.add(handedOff)
+        lab.states.add(EngineSnapshot(EngineState.STOPPED))
+        repeat(81) { lab.states.add(handedOff) }
+        lab.states.add(EngineSnapshot(EngineState.STOPPED))
+        lab.states.add(handedOff)
+        lab.untilConnected(83)
+        assertEquals(listOf(1_000L, 1_000L), lab.backoffs)
+    }
+
+    @Test
+    fun initialForwarderAndCounterFailuresAreTerminal() {
+        for (step in listOf("forward", "counters")) {
+            val lab = Lab()
+            lab.states.add(handedOff)
+            val failure = IllegalStateException()
+            if (step == "forward") lab.onForward = { throw failure }
+            else lab.onCounters = { throw failure }
+            val actual =
+                assertThrows(IllegalStateException::class.java) {
+                    runBlocking { lab.session.run() }
+                }
+            assertSame(failure, actual)
+            assertEquals(listOf(Phase.STARTING), lab.statuses.map { it.phase })
+            assertTrue(lab.backoffs.isEmpty())
+            assertEquals(1, lab.actions.count { it == "release" })
+        }
+    }
+
+    @Test
+    fun configurationFailuresDuringRecoveryStopFurtherRetries() {
+        for (code in listOf("CORE_CONFIG", "CORE_IDENTITY", "CORE_PERMISSION", "INVALID_HANDOFF")) {
+            val lab = Lab()
+            lab.states.addAll(
+                listOf(handedOff, pending, EngineSnapshot(EngineState.FAILED, error = code)),
+            )
+            val failure =
+                assertThrows(TunnelFailure::class.java) { runBlocking { lab.session.run() } }
+            assertEquals(R.string.warped_failed, failure.stringId)
+            assertEquals(listOf(1_000L), lab.backoffs)
+            assertEquals(2, lab.actions.count { it == "release" })
+            assertFalse(lab.helperRunning)
+        }
+    }
+
+    @Test
+    fun manualStopDuringBackoffCannotStartANewEngine() = runBlocking {
+        val lab = Lab()
+        lab.states.addAll(listOf(handedOff, EngineSnapshot(EngineState.STOPPED)))
+        val waiting = CompletableDeferred<Unit>()
+        lab.onBackoff = {
+            waiting.complete(Unit)
+            awaitCancellation()
+        }
+        val job = launch { lab.session.run() }
+        withTimeout(3_000) { waiting.await() }
+        job.cancelAndJoin()
+        assertEquals(listOf("detach", "stop", "release", "block"), lab.actions.takeLast(4))
+        assertEquals(1, lab.helperStarts)
+        assertEquals(1, lab.requests.size)
+        assertEquals(0, lab.wifiChecks)
+        assertTrue(job.isCancelled)
+    }
+
+    @Test
+    fun blockedWifiWaitsWithOnlyTheProtectedTunUntilAccessReturns() = runBlocking {
+        val lab = Lab()
+        lab.states.addAll(listOf(handedOff, pending, handedOff))
+        lab.onBackoff = { lab.wifiBlocked.value = true }
+        val job = launch { lab.untilConnected(2) }
+        withTimeout(3_000) { lab.waitingForWifi.await() }
+        assertEquals(Phase.RECONNECTING, lab.statuses.last().phase)
+        assertEquals(listOf("detach", "stop", "release", "block"), lab.actions.takeLast(4))
+        assertEquals(1, lab.helperStarts)
+        assertEquals(1, lab.requests.size)
+        lab.clock += profile.startupTimeout
+        lab.wifiBlocked.value = false
+        withTimeout(3_000) { job.join() }
+        assertEquals(Phase.CONNECTED, lab.statuses.last().phase)
+        assertEquals(listOf(1_000L), lab.backoffs)
+        assertEquals(2, lab.helperStarts)
+        assertTrue(lab.requests.all { it.handoff })
+    }
+
+    @Test
+    fun manualStopWhileWifiIsBlockedCannotResumeOnWake() = runBlocking {
+        val lab = Lab()
+        lab.states.addAll(listOf(handedOff, pending))
+        lab.onBackoff = { lab.wifiBlocked.value = true }
+        val job = launch { lab.session.run() }
+        withTimeout(3_000) { lab.waitingForWifi.await() }
+        job.cancelAndJoin()
+        lab.wifiBlocked.value = false
+        assertTrue(job.isCancelled)
+        assertEquals(1, lab.helperStarts)
+        assertEquals(1, lab.requests.size)
+        assertEquals("block", lab.actions.last())
+    }
+
+    @Test
+    fun accessLostWhileStartingTheHelperStopsItWithoutOpeningTheCore() = runBlocking {
+        val lab = Lab()
+        lab.states.addAll(listOf(handedOff, pending, handedOff))
+        lab.onHelperStart = { if (it == 2) lab.wifiBlocked.value = true }
+        val job = launch { lab.untilConnected(2) }
+        withTimeout(3_000) { lab.waitingForWifi.await() }
+        assertEquals(listOf("startHelper", "stopHelper", "block"), lab.actions.takeLast(3))
+        assertEquals(1, lab.requests.size)
+        lab.wifiBlocked.value = false
+        withTimeout(3_000) { job.join() }
+        assertEquals(listOf(1_000L, 2_000L), lab.backoffs)
+        assertEquals(3, lab.helperStarts)
+        assertEquals(2, lab.requests.size)
+    }
+
+    @Test
+    fun wifiBlockedDuringRetryStopsTheHelperBeforeWaitingForAccess() = runBlocking {
+        for (alternate in listOf(false, true)) {
+            val lab = Lab()
+            lab.udpHandoff = alternate
+            val lost =
+                if (alternate) EngineSnapshot(EngineState.FAILED, error = "CORE_HANDOFF")
+                else pending
+            lab.states.addAll(listOf(handedOff, pending, lost, handedOff))
+            lab.onPoll = {
+                if (it == 3) {
+                    lab.wifiBlocked.value = true
+                    if (!alternate) lab.clock += profile.startupTimeout
+                }
+            }
+            val job = launch { lab.untilConnected(2) }
+            withTimeout(3_000) { lab.waitingForWifi.await() }
+            assertEquals(listOf("stop", "release", "stopHelper", "block"), lab.actions.takeLast(4))
+            assertEquals(2, lab.helperStarts)
+            assertEquals(2, lab.requests.size)
+            lab.wifiBlocked.value = false
+            withTimeout(3_000) { job.join() }
+            assertEquals(listOf(1_000L, 2_000L), lab.backoffs)
+            assertEquals(3, lab.helperStarts)
+            assertEquals(Phase.CONNECTED, lab.statuses.last().phase)
+        }
+    }
+
+    @Test
+    fun initialTimeoutAndUnblockedRetryTimeoutStayTerminal() {
+        for (initial in listOf(true, false)) {
+            val lab = Lab()
+            if (!initial) lab.states.addAll(listOf(handedOff, pending))
+            lab.states.add(pending)
+            lab.onPoll = {
+                if (lab.states.size == 1) {
+                    lab.wifiBlocked.value = initial
+                    lab.clock += profile.startupTimeout
+                }
+            }
+            val error =
+                assertThrows(TunnelFailure::class.java) {
+                    runBlocking { withTimeout(3_000) { lab.session.run() } }
+                }
+            assertEquals(R.string.warped_handshake_failed, error.stringId)
+            assertEquals(if (initial) 0 else 1, lab.wifiChecks)
+            assertFalse(lab.helperRunning)
+        }
+    }
+
+    @Test
+    fun otherTransportsKeepTheirOriginalReconnectDelayWithoutWaitingForWifi() = runBlocking {
+        val lab = Lab(transport = Transport.OTHER)
+        lab.wifiBlocked.value = true
+        lab.states.addAll(listOf(handedOff, pending, handedOff))
+        lab.untilConnected(2)
+        assertEquals(listOf(1_000L), lab.backoffs)
+        assertEquals(0, lab.wifiChecks)
+    }
+
+    @Test
+    fun cancelledCounterReadCannotStartRecovery() {
+        val lab = Lab()
+        lab.states.addAll(listOf(handedOff, handedOff))
+        lab.onCounters = { if (it == 2) throw CancellationException() }
+        assertThrows(CancellationException::class.java) { runBlocking { lab.session.run() } }
+        assertTrue(lab.backoffs.isEmpty())
+        assertEquals(listOf("detach", "stop", "release"), lab.actions.takeLast(3))
+    }
+
+    @Test
+    fun failedWorkerCleanupPreventsASecondWorker() {
+        val lab = Lab()
+        lab.states.addAll(listOf(handedOff, handedOff))
+        lab.onCounters = { if (it == 2) throw IllegalStateException() }
+        val stopError = IllegalStateException()
+        lab.onDetach = { throw stopError }
+        val failure =
+            assertThrows(IllegalStateException::class.java) { runBlocking { lab.session.run() } }
+        assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { it === stopError })
+        assertEquals(listOf("detach", "stop", "release"), lab.actions.takeLast(3))
+        assertTrue(lab.backoffs.isEmpty())
+    }
+
+    @Test
+    fun failedRollbackDuringForwarderStartCannotBeRetried() {
+        val lab = Lab()
+        lab.states.addAll(listOf(handedOff, pending, handedOff))
+        val failure = IllegalStateException().apply { addSuppressed(IOException()) }
+        lab.onForward = { if (it == 2) throw failure }
+        val actual =
+            assertThrows(IllegalStateException::class.java) { runBlocking { lab.session.run() } }
+        assertSame(failure, actual)
+        assertEquals(listOf(1_000L), lab.backoffs)
+        assertEquals(2, lab.actions.count { it == "release" })
+    }
+
+    @Test
+    fun nonWifiCounterFailuresDoNotEnableRecovery() {
+        for (transport in listOf(Transport.MOBILE, Transport.OTHER)) {
+            val lab = Lab(transport = transport)
+            lab.states.addAll(listOf(handedOff, handedOff))
+            lab.onCounters = { if (it == 2) throw IllegalStateException() }
+            assertThrows(IllegalStateException::class.java) { runBlocking { lab.session.run() } }
+            assertEquals(1, lab.requests.size)
+            assertTrue(lab.backoffs.isEmpty())
         }
     }
 

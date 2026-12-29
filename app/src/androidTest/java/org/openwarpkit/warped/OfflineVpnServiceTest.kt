@@ -1,8 +1,12 @@
 package org.openwarpkit.warped
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Notification
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.ui.test.assertIsOff
@@ -97,13 +101,44 @@ class OfflineVpnServiceTest {
             assertNull(VpnService.prepare(context))
             assertEquals(VpnStatus(profile.id, Phase.RECONNECTING), application.status.value)
             assertFalse(File(context.noBackupFilesDir, "identities/${profile.id}").exists())
+            if (InstrumentationRegistry.getArguments().getString("warpedNotification") == "true") {
+                stopFromNotification(application, profile)
+            }
         } finally {
             automation.serviceInfo = automation.serviceInfo.apply { flags = initialFlags }
-            if (VpnService.prepare(context) == null) WarpVpnService.disconnect(context)
+            if (application.serviceRunning && VpnService.prepare(context) == null)
+                WarpVpnService.disconnect(context)
             await { application.status.value.phase in setOf(Phase.IDLE, Phase.FAILED) }
             runBlocking { application.repository.change { it.removeProfile(profile.id) } }
         }
         assertEquals(VpnStatus(), application.status.value)
+    }
+
+    private fun stopFromNotification(application: WarpedApplication, profile: WarpProfile) {
+        WifiOnlyEmulator.requireOffline()
+        val manager = application.getSystemService(NotificationManager::class.java)
+        check(manager.areNotificationsEnabled())
+        fun current() =
+            manager.activeNotifications
+                .map { it.notification }
+                .singleOrNull { it.extras.getString(Notification.EXTRA_TITLE) == profile.name }
+        await { current()?.actions?.size == 1 }
+        val notification = checkNotNull(current())
+        assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
+        val action = notification.actions.single()
+        assertEquals(application.getString(R.string.stop), action.title.toString())
+        val stop = checkNotNull(action.actionIntent)
+        assertEquals(application.packageName, stop.creatorPackage)
+        if (Build.VERSION.SDK_INT >= 31) check(stop.isImmutable)
+        stop.send()
+        await {
+            !application.serviceRunning &&
+                application.status.value == VpnStatus() &&
+                current() == null
+        }
+        WifiOnlyEmulator.requireOffline()
+        InstrumentationRegistry.getInstrumentation()
+            .addResults(Bundle().apply { putInt("notificationStop", 1) })
     }
 
     private fun await(test: () -> Boolean) {

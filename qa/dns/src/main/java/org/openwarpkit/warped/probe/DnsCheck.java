@@ -87,7 +87,7 @@ public final class DnsCheck extends Instrumentation {
     }
 
     @SuppressLint("WrongConstant")
-    private String typed(Network network, boolean ipv6) throws InterruptedException {
+    static String typed(Network network, boolean ipv6) throws InterruptedException {
         CountDownLatch done = new CountDownLatch(1);
         String[] result = {"timeout"};
         CancellationSignal cancel = new CancellationSignal();

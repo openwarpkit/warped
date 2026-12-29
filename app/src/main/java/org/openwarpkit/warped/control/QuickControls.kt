@@ -44,14 +44,27 @@ internal sealed interface QuickAction {
     data object Disconnect : QuickAction
 }
 
+private fun WarpData.quickConnectId(): String? {
+    val profile = defaultProfile ?: return null
+    if (profile.handshake == Handshake.SUBSCRIPTION && server(profile) == null) return null
+    return profile.id
+}
+
 internal fun quickAction(authorized: Boolean, phase: Phase, data: WarpData?): QuickAction {
     if (!authorized) return QuickAction.Open
     if (phase.isRunning) return QuickAction.Disconnect
-    val profile = data?.defaultProfile ?: return QuickAction.Open
-    if (profile.handshake == Handshake.SUBSCRIPTION && data.server(profile) == null) {
-        return QuickAction.Open
+    val id = data?.quickConnectId() ?: return QuickAction.Open
+    return QuickAction.Connect(id)
+}
+
+internal class WidgetUpdates {
+    private var canConnect: Boolean? = null
+
+    fun changed(data: WarpData, phase: Phase): Boolean {
+        val previous = canConnect
+        canConnect = data.quickConnectId() != null
+        return previous == null || (!phase.isRunning && previous != canConnect)
     }
-    return QuickAction.Connect(profile.id)
 }
 
 private suspend fun Context.readControls(): WarpData? =
@@ -92,7 +105,7 @@ private fun Context.action() =
     quickAction(hasVpnConsent(), warped.status.value.phase, warped.repository.data.value)
 
 private suspend fun Context.toggleOrOpen(open: () -> Unit) {
-    if (!active && hasVpnConsent() && warped.repository.data.value == null) readControls()
+    if (!active && warped.repository.data.value == null && hasVpnConsent()) readControls()
     when (val target = action()) {
         QuickAction.Open -> open()
         is QuickAction.Connect -> WarpVpnService.connect(this, target.profileId)

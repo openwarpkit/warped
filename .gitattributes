@@ -1,0 +1,3 @@
+app/src/main/assets/flags/*.svg text eol=lf
+app/src/main/assets/flags/LICENSE.txt text eol=lf
+xray/notices/xray/*.txt text eol=lf

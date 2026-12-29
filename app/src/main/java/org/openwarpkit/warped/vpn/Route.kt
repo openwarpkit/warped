@@ -1,5 +1,7 @@
 package org.openwarpkit.warped.vpn
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.SplitMode
@@ -17,20 +19,39 @@ internal enum class Transport {
 internal data class Uplink(val id: Long, val type: Transport)
 
 internal class UplinkTracker {
-    private data class Candidate(val network: Uplink, val validated: Boolean)
+    private data class Candidate(val network: Uplink, val validated: Boolean, val blocked: Boolean)
 
-    private val known = mutableMapOf<Long, Candidate>()
+    private val known = MutableStateFlow<Map<Long, Candidate>>(emptyMap())
     private var preferred: Long? = null
 
     fun update(link: Uplink, validated: Boolean, selected: Boolean): Uplink {
-        if (selected) known.clear()
-        known[link.id] = Candidate(link, validated)
+        val previous = known.value[link.id]
+        val blocked = previous?.network == link && previous.blocked
+        val entry = link.id to Candidate(link, validated, blocked)
+        known.value = if (selected) mapOf(entry) else known.value + entry
         if (selected) preferred = link.id
         return current()
     }
 
+    fun setBlocked(id: Long, blocked: Boolean) {
+        val candidate = known.value[id] ?: return
+        if (candidate.network.type != Transport.WIFI || candidate.blocked == blocked) return
+        known.value += id to candidate.copy(blocked = blocked)
+    }
+
+    fun isBlocked(link: Uplink): Boolean =
+        link.type == Transport.WIFI && known.value[link.id]?.blocked == true
+
+    suspend fun awaitAccess(link: Uplink) {
+        if (link.type != Transport.WIFI) return
+        known.first { links ->
+            val candidate = links[link.id]
+            candidate?.network == link && !candidate.blocked
+        }
+    }
+
     fun remove(id: Long): Uplink {
-        known.remove(id)
+        known.value -= id
         if (preferred == id) preferred = null
         return current()
     }
@@ -41,8 +62,8 @@ internal class UplinkTracker {
     }
 
     private fun current(): Uplink =
-        preferred?.let(known::get)?.network
-            ?: known.values
+        preferred?.let(known.value::get)?.network
+            ?: known.value.values
                 .maxWithOrNull(
                     compareBy<Candidate>({ it.validated }, { it.network.type == Transport.WIFI }),
                 )

@@ -7,89 +7,68 @@ import com.wgtunnel.hevtunnel.TProxyService
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import org.openwarpkit.warped.R
+import org.openwarpkit.warped.warped
 
 internal class TunBridge(private val service: VpnService) : AutoCloseable, TunnelForwarder {
-    private data class Plan(
-        val name: String,
-        val dns: List<String>,
-        val excludedApps: Set<String>,
-        val includedApps: Set<String>?,
-    )
-
-    private var plan: Plan? = null
-    private var descriptor: ParcelFileDescriptor? = null
+    private val tun = TunInterface(::prepare)
     private var forwarding = false
 
     fun establish(name: String, dns: List<String>, route: Route) {
         stopForwarding()
-        install(
-            Plan(name, dns.toList(), route.excludedApps.toSet(), route.includedApps?.toSet()),
-            active = false,
-        )
+        tun.establish(TunPlan(name, dns, route))
     }
 
-    private fun install(next: Plan, active: Boolean) {
-        val (name, dns, excludedApps, includedApps) = next
+    private fun prepare(plan: TunPlan, active: Boolean): TunRequest<ParcelFileDescriptor> {
         val builder =
             service
                 .Builder()
-                .setSession(name)
+                .setSession(plan.name)
                 .setMtu(MTU)
                 .addAddress(V4, 32)
                 .addAddress(V6, 128)
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
                 .setBlocking(false)
-        if (active) {
-            require(dns.isNotEmpty())
-            for (address in dns) builder.addDnsServer(address)
-        } else {
-            val pending = pendingDns(dns)
-            builder.addRoute(pending, 32).addDnsServer(pending)
-        }
-        val packages =
-            if (includedApps == null) excludedApps + service.packageName
-            else includedApps - service.packageName
-        var installed = 0
-        for (app in packages) {
+        if (!active) builder.addRoute(plan.pendingDns, 32)
+        for (address in plan.dns(active)) builder.addDnsServer(address)
+        val packages = service.packageManager
+        val uids = mutableMapOf<String, Int>()
+        plan.applyApplications(service.packageName) { app, include ->
             try {
-                if (includedApps != null) builder.addAllowedApplication(app)
+                val uid = packages.getPackageUid(app, 0)
+                if (uid < 0) return@applyApplications false
+                if (include) builder.addAllowedApplication(app)
                 else builder.addDisallowedApplication(app)
-                installed++
+                if (!active) uids[app] = uid
+                true
             } catch (_: PackageManager.NameNotFoundException) {
-                continue
+                false
             }
         }
-        if (includedApps != null && installed == 0) {
-            throw TunnelFailure(R.string.warped_choose_app)
-        }
-        val fresh = checkNotNull(builder.establish())
-        val old = descriptor
-        descriptor = fresh
-        plan = next
-        old?.close()
+        return TunRequest(if (active) null else plan.pending(uids), builder::establish)
     }
 
-    override fun prepareReconnect() {
+    fun ensureBlocked() {
         check(!forwarding)
-        install(checkNotNull(plan), active = false)
+        tun.ensureBlocked()
     }
+
+    override fun prepareReconnect() = ensureBlocked()
 
     override suspend fun forward(port: Int) {
         check(!forwarding)
         require(port in 1..65535)
         currentCoroutineContext().ensureActive()
-        val file = File(service.cacheDir, "socks-tunnel.yml")
+        val file = File(service.warped.cacheDir, "socks-tunnel.yml")
         file.writeText(socksConfig(port))
-        currentCoroutineContext().ensureActive()
-        install(checkNotNull(plan), active = true)
-        val fd = checkNotNull(descriptor).fd
-        startForwarder(
-            start = { TProxyService.TProxyStartService(file.absolutePath, fd) },
-            running = { TProxyService.TProxyIsRunning() },
-            stop = { check(TProxyService.TProxyStopService()) },
-        )
+        tun.activate { descriptor ->
+            val fd = descriptor.fd
+            startForwarder(
+                start = { TProxyService.TProxyStartService(file.absolutePath, fd) },
+                running = { TProxyService.TProxyIsRunning() },
+                stop = { check(TProxyService.TProxyStopService()) },
+            )
+        }
         forwarding = true
     }
 
@@ -112,10 +91,7 @@ internal class TunBridge(private val service: VpnService) : AutoCloseable, Tunne
         try {
             stopForwarding()
         } finally {
-            val old = descriptor
-            descriptor = null
-            plan = null
-            old?.close()
+            tun.close()
         }
     }
 

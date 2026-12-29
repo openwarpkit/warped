@@ -2,11 +2,15 @@ package org.openwarpkit.warped
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.NetworkType
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import java.io.DataInputStream
 import java.io.File
 import java.net.InetSocketAddress
@@ -26,6 +30,8 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.openwarpkit.warped.control.SubscriptionRefresh
+import org.openwarpkit.warped.control.SubscriptionSchedule
 import org.openwarpkit.warped.engine.AetherEngine
 import org.openwarpkit.warped.engine.EngineState
 import org.openwarpkit.warped.engine.ManualNoise
@@ -34,8 +40,19 @@ import org.openwarpkit.warped.subscription.XrayHandshakeHelper
 
 internal fun requireOfflineEmulator(context: Context) {
     assumeTrue(Build.HARDWARE in setOf("ranchu", "goldfish"))
-    check(Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON) == 1)
-    check(context.getSystemService(ConnectivityManager::class.java).activeNetwork == null)
+    val networks = context.getSystemService(ConnectivityManager::class.java)
+    check(networks.activeNetwork == null)
+    if (Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON) == 1)
+        return
+    check(InstrumentationRegistry.getArguments().getString("warpedOfflineWifi") == "true")
+    WifiOnlyEmulator.requireOffline()
+    @Suppress("DEPRECATION")
+    check(
+        networks.allNetworks.all {
+            networks.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ==
+                true
+        },
+    )
 }
 
 @RunWith(AndroidJUnit4::class)
@@ -45,6 +62,37 @@ class OfflineRuntimeTest {
     @Before
     fun offline() {
         requireOfflineEmulator(context)
+    }
+
+    @Test
+    fun subscriptionRefreshKeepsOneDailyJobAcrossRestartsAndCancelsOnDisable() = runBlocking {
+        check(context.packageName == "org.openwarpkit.warped.debug")
+        val work = WorkManager.getInstance(context)
+        fun active() =
+            work.getWorkInfosForUniqueWork("warped.refresh").get(5, TimeUnit.SECONDS).filterNot {
+                it.state.isFinished
+            }
+
+        fun schedule() = SubscriptionSchedule { SubscriptionRefresh.schedule(context, it) }
+        check(active().isEmpty())
+        try {
+            val first = schedule()
+            first.sync({ true }) { error("enqueue") }
+            val job = active().single()
+            assertEquals(WorkInfo.State.ENQUEUED, job.state)
+            assertEquals(NetworkType.CONNECTED, job.constraints.requiredNetworkType)
+            val day = TimeUnit.DAYS.toMillis(1)
+            assertEquals(day, job.initialDelayMillis)
+            assertEquals(day, checkNotNull(job.periodicityInfo).repeatIntervalMillis)
+            first.sync({ true }) { error("duplicate") }
+            val next = schedule()
+            next.sync({ true }) { error("restart") }
+            assertEquals(job.id, active().single().id)
+            next.sync({ false }) { error("cancel") }
+            assertTrue(active().isEmpty())
+        } finally {
+            SubscriptionRefresh.schedule(context, false)
+        }
     }
 
     @Test

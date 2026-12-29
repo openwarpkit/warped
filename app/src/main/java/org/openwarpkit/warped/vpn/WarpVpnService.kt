@@ -47,7 +47,7 @@ class WarpVpnService : VpnService() {
     private val network = MutableStateFlow(Uplink(0, Transport.NONE))
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
-    private val lastStart by lazy { getSharedPreferences("vpn.start", MODE_PRIVATE) }
+    private val lastStart by lazy { warped.getSharedPreferences("vpn.start", MODE_PRIVATE) }
     private val boot by lazy {
         Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
     }
@@ -61,6 +61,10 @@ class WarpVpnService : VpnService() {
                         caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
                         Build.VERSION.SDK_INT >= 31,
                     )
+            }
+
+            override fun onBlockedStatusChanged(net: Network, blocked: Boolean) {
+                uplinks.setBlocked(net.networkHandle, blocked)
             }
 
             override fun onLost(net: Network) {
@@ -227,10 +231,12 @@ class WarpVpnService : VpnService() {
             TunnelSession(
                     route,
                     bridge,
-                    File(noBackupFilesDir, "identities"),
+                    File(warped.noBackupFilesDir, "identities"),
                     applicationInfo.nativeLibraryDir,
                     engine = engineFor(profile.carrier),
                     lookup = ::lookupExit,
+                    isWifiAccessBlocked = { uplinks.isBlocked(route.uplink) },
+                    awaitWifiAccess = { uplinks.awaitAccess(route.uplink) },
                 ) { status ->
                     warped.report(status)
                     if (status.phase != last) {
@@ -257,7 +263,13 @@ class WarpVpnService : VpnService() {
 
     private suspend fun handleFailure(bridge: TunBridge, route: Route, label: Int, number: Int) {
         currentCoroutineContext().ensureActive()
-        if (!route.blockOutside) bridge.close()
+        if (route.blockOutside) {
+            try {
+                bridge.ensureBlocked()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {}
+        } else bridge.close()
         currentCoroutineContext().ensureActive()
         failed(label, route.profile?.id)
         if (route.blockOutside || route.monitor) {

@@ -7,12 +7,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import org.openwarpkit.warped.control.SubscriptionRefresh
+import org.openwarpkit.warped.control.SubscriptionSchedule
 import org.openwarpkit.warped.control.WarpTile
 import org.openwarpkit.warped.control.WarpWidget
 import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.storage.WarpRepository
+import org.openwarpkit.warped.ui.isRunning
 
 data class VpnStatus(
     val id: String? = null,
@@ -22,21 +27,37 @@ data class VpnStatus(
     val exit: ExitLocation? = null,
 )
 
-class WarpedApplication : Application() {
+internal inline fun MutableStateFlow<VpnStatus>.publish(
+    next: VpnStatus,
+    refreshTile: () -> Unit,
+    refreshWidget: () -> Unit,
+) {
+    val before = getAndUpdate { next }.phase
+    if (before == next.phase) return
+    if (before.isRunning != next.phase.isRunning) refreshTile()
+    refreshWidget()
+}
+
+open class WarpedApplication : Application() {
     val repository by lazy { WarpRepository(this) }
     internal val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     internal val serviceLock = Mutex()
+    private val subscriptions = SubscriptionSchedule { SubscriptionRefresh.schedule(this, it) }
     private val current = MutableStateFlow(VpnStatus())
     val status = current.asStateFlow()
     val error = MutableStateFlow<Int?>(null)
     @Volatile internal var serviceRunning = false
 
     fun report(next: VpnStatus) {
-        val before = current.value
-        current.value = next
-        if (before.phase != next.phase || before.id != next.id) {
-            WarpTile.refresh(this)
-            WarpWidget.refresh(this)
+        current.publish(next, { WarpTile.refresh(this) }, { WarpWidget.refresh(this) })
+    }
+
+    internal fun syncSubscriptions(failure: Int) {
+        scope.launch {
+            subscriptions.sync(
+                enabled = { checkNotNull(repository.data.value).settings.refreshSubscriptions },
+                onFailure = { error.compareAndSet(null, failure) },
+            )
         }
     }
 }

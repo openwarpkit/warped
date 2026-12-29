@@ -1,5 +1,11 @@
 package org.openwarpkit.warped.vpn
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 import org.openwarpkit.warped.model.Handshake
@@ -16,6 +22,56 @@ class RouteTest {
     private val settings =
         WarpSettings(true, onMobile = false, defaultId = default.id, killSwitch = true)
     private val data = WarpData(listOf(default, alternate), settings = settings)
+
+    @Test
+    fun wifiAccessOpensOnlyAfterAndroidUnblocksTheSameNetwork() = runBlocking {
+        val tracker = UplinkTracker()
+        tracker.update(wifi, true, true)
+        tracker.setBlocked(wifi.id, true)
+        val waiter = async(start = CoroutineStart.UNDISPATCHED) { tracker.awaitAccess(wifi) }
+        tracker.update(wifi, false, true)
+        tracker.setBlocked(wifi.id + 1, false)
+        yield()
+        assertTrue(tracker.isBlocked(wifi))
+        assertFalse(waiter.isCompleted)
+        tracker.setBlocked(wifi.id, false)
+        withTimeout(2_000) { waiter.await() }
+        assertFalse(tracker.isBlocked(wifi))
+        tracker.awaitAccess(wifi)
+    }
+
+    @Test
+    fun losingBlockedWifiDoesNotResumeAStaleSession() = runBlocking {
+        val tracker = UplinkTracker()
+        tracker.update(wifi, true, true)
+        tracker.setBlocked(wifi.id, true)
+        val old = async(start = CoroutineStart.UNDISPATCHED) { tracker.awaitAccess(wifi) }
+        val replacement = wifi.copy(id = wifi.id + 2)
+        tracker.update(replacement, true, true)
+        tracker.remove(wifi.id)
+        tracker.setBlocked(wifi.id, false)
+        tracker.awaitAccess(replacement)
+        yield()
+        assertFalse(old.isCompleted)
+        old.cancelAndJoin()
+        assertTrue(old.isCancelled)
+        assertFalse(tracker.isBlocked(replacement))
+    }
+
+    @Test
+    fun legacyNetworkSelectionKeepsAccessPerWifiHandle() = runBlocking {
+        val other = wifi.copy(id = wifi.id + 3)
+        val tracker = UplinkTracker()
+        tracker.update(wifi, true, false)
+        tracker.setBlocked(wifi.id, true)
+        tracker.update(other, true, false)
+        tracker.awaitAccess(other)
+        assertEquals(wifi, tracker.prefer(wifi.id))
+        assertTrue(tracker.isBlocked(wifi))
+        tracker.remove(wifi.id)
+        tracker.update(wifi, true, false)
+        assertFalse(tracker.isBlocked(wifi))
+    }
 
     @Test
     fun bootBeforeWifiKeepsTheRequestUntilARealUplinkArrives() {

@@ -1,11 +1,14 @@
 package org.openwarpkit.warped.vpn
 
 import java.io.File
+import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
@@ -98,6 +101,42 @@ internal fun EngineSnapshot.transition(hasProxy: Boolean, alreadyForwarded: Bool
         EngineState.STOPPED -> Transition.FAIL
     }
 
+private val recoverableCoreErrors =
+    setOf(
+        null,
+        "CORE_IO",
+        "CORE_BUSY",
+        "CORE_EXIT",
+        "CORE_FAILED",
+        "CORE_HANDOFF",
+        "CORE_MASQUE",
+        "CORE_NO_ENDPOINT",
+        "CORE_PSIPHON",
+        "CORE_SOCKS",
+        "CORE_TOR",
+        "CORE_WIREGUARD",
+    )
+
+private class WifiRecovery(private val clock: TimeSource) {
+    private var connectedSince: TimeMark? = null
+    private var retries = 0
+
+    val retrying: Boolean
+        get() = retries > 0 && connectedSince == null
+
+    fun connected() {
+        val since = connectedSince
+        if (since == null) connectedSince = clock.markNow()
+        else if (retries > 0 && since.elapsedNow() >= 1.minutes) retries = 0
+    }
+
+    fun nextDelay(failure: Exception): Long {
+        if ((connectedSince == null && retries == 0) || retries >= 3) throw failure
+        connectedSince = null
+        return 1_000L shl retries++
+    }
+}
+
 internal class TunnelSession(
     private val route: Route,
     private val bridge: TunnelForwarder,
@@ -106,6 +145,10 @@ internal class TunnelSession(
     private val engine: AetherEngine = AetherEngine(),
     private val helper: HandshakeHelper = XrayHandshakeHelper(udpHandoff = NativeBinding.available),
     private val lookup: (suspend (Int) -> ExitLocation)? = null,
+    private val clock: TimeSource = TimeSource.Monotonic,
+    private val pause: suspend (Long) -> Unit = { delay(it) },
+    private val isWifiAccessBlocked: () -> Boolean = { false },
+    private val awaitWifiAccess: suspend () -> Unit = {},
     private val report: (VpnStatus) -> Unit,
 ) {
     private val profile = checkNotNull(route.profile)
@@ -118,19 +161,49 @@ internal class TunnelSession(
         val directory = File(base, profile.id)
         check(directory.isDirectory || directory.mkdirs())
         val history = GatewayHistory(directory, profile)
+        val recovery = if (route.uplink.type == Transport.WIFI) WifiRecovery(clock) else null
         currentCoroutineContext().ensureActive()
         report(VpnStatus(profile.id, Phase.STARTING))
         while (true) {
             currentCoroutineContext().ensureActive()
-            attempt(directory, history)
+            val failure = attempt(directory, history, recovery)
             currentCoroutineContext().ensureActive()
+            val wait = recovery?.nextDelay(failure) ?: 1_000L
             report(VpnStatus(profile.id, Phase.RECONNECTING))
+            currentCoroutineContext().ensureActive()
             bridge.prepareReconnect()
-            delay(1_000)
+            pause(wait)
+            if (recovery != null) {
+                currentCoroutineContext().ensureActive()
+                awaitWifiAccess()
+            }
         }
     }
 
-    private suspend fun attempt(directory: File, history: GatewayHistory) {
+    private class InterruptedTunnel(val failure: Exception) : Exception(failure)
+
+    private inline fun <T> tunnelOperation(block: () -> T): T =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (
+                route.uplink.type != Transport.WIFI ||
+                    (e !is IllegalStateException && e !is IOException) ||
+                    e.suppressed.isNotEmpty()
+            )
+                throw e
+            throw InterruptedTunnel(e)
+        }
+
+    private suspend fun attempt(
+        directory: File,
+        history: GatewayHistory,
+        recovery: WifiRecovery?,
+    ): Exception {
+        fun blockedDuringRetry() = recovery?.retrying == true && isWifiAccessBlocked()
+
         var location: Deferred<ExitLocation>? = null
         var handle: Long? = null
         var forwarding = false
@@ -140,6 +213,7 @@ internal class TunnelSession(
                 if (profile.handshake == Handshake.SUBSCRIPTION) {
                     val selected =
                         route.server ?: throw TunnelFailure(R.string.warped_select_server)
+                    if (blockedDuringRetry()) return TunnelFailure(profile.startupError())
                     try {
                         helper.start(selected).also { proxyActive = true }
                     } catch (e: SubscriptionException) {
@@ -156,11 +230,12 @@ internal class TunnelSession(
             val plan = profile.plan(port, directory, libraries, url, reconnect = history.begin())
             val udpHandoff = proxyActive && helper.udpHandoff
             var alternate = if (udpHandoff) profile.alternateHandshakeGateway() else null
+            if (blockedDuringRetry()) return TunnelFailure(profile.startupError())
             handle = engine.start(plan.arguments, plan.manual, udpHandoff)
-            val started = TimeSource.Monotonic.markNow()
+            val started = clock.markNow()
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val snapshot = engine.poll(checkNotNull(handle))
+                val snapshot = tunnelOperation { engine.poll(checkNotNull(handle)) }
                 currentCoroutineContext().ensureActive()
                 val transition =
                     snapshot.transition(profile.handshake != Handshake.DIRECT, forwarding)
@@ -180,19 +255,26 @@ internal class TunnelSession(
                     handle = null
                     stopAttempt(previous, proxyActive = false)
                     currentCoroutineContext().ensureActive()
+                    if (blockedDuringRetry()) return TunnelFailure(profile.startupError())
                     handle = engine.start(retry.arguments, retry.manual, udpHandoff)
                     continue
                 }
                 when (transition) {
                     Transition.FAIL -> {
-                        if (forwarding) return
-                        throw TunnelFailure(profile.startupError(snapshot.error))
+                        val failure = TunnelFailure(profile.startupError(snapshot.error))
+                        if (recovery == null) {
+                            if (forwarding) return failure
+                        } else if (snapshot.error in recoverableCoreErrors) return failure
+                        throw failure
                     }
-                    Transition.RESTART -> return
+                    Transition.RESTART -> return TunnelFailure(R.string.warped_failed)
                     Transition.WAIT -> {
-                        if (elapsed >= profile.startupTimeout)
-                            throw TunnelFailure(profile.startupError())
-                        delay(200)
+                        if (elapsed >= profile.startupTimeout) {
+                            val failure = TunnelFailure(profile.startupError())
+                            if (blockedDuringRetry()) return failure
+                            throw failure
+                        }
+                        pause(200)
                     }
                     Transition.FORWARD -> {
                         if (proxyActive) {
@@ -201,7 +283,7 @@ internal class TunnelSession(
                             currentCoroutineContext().ensureActive()
                         }
                         if (!forwarding) {
-                            bridge.forward(port)
+                            tunnelOperation { bridge.forward(port) }
                             currentCoroutineContext().ensureActive()
                             forwarding = true
                             history.connected()
@@ -209,14 +291,17 @@ internal class TunnelSession(
                                 CoroutineScope(currentCoroutineContext()).async { resolve(port) }
                             }
                         }
-                        val (sent, received) = bridge.counters()
+                        val (sent, received) = tunnelOperation { bridge.counters() }
                         currentCoroutineContext().ensureActive()
                         val exit = location?.takeIf { it.isCompleted }?.await()
                         report(VpnStatus(profile.id, Phase.CONNECTED, sent, received, exit))
-                        delay(750)
+                        recovery?.connected()
+                        pause(750)
                     }
                 }
             }
+        } catch (e: InterruptedTunnel) {
+            return e.failure
         } finally {
             location?.cancel()
             stopAttempt(handle, proxyActive)

@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <instrumentation android:name=".DnsCheck" android:targetPackage="org.openwarpkit.warped.probe" />
+    <instrumentation android:name=".WifiCheck" android:targetPackage="org.openwarpkit.warped.probe" />
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"

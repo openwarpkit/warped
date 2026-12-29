@@ -15,12 +15,15 @@ import org.openwarpkit.warped.Approval
 import org.openwarpkit.warped.PendingApproval
 import org.openwarpkit.warped.R
 import org.openwarpkit.warped.VpnStartup
+import org.openwarpkit.warped.VpnStatus
 import org.openwarpkit.warped.model.Appearance
+import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpSettings
 import org.openwarpkit.warped.model.WarpedState
+import org.openwarpkit.warped.publish
 import org.openwarpkit.warped.startupSettings
 import org.openwarpkit.warped.storage.MemoryVault
 import org.openwarpkit.warped.storage.WarpData
@@ -33,6 +36,82 @@ class ControlTest {
     private val second = WarpProfile(name = "second")
     private val state = WarpedState(profiles = listOf(first, second))
     private val data = WarpData(profiles = state.profiles)
+
+    @Test
+    fun statusAlwaysPublishesButOnlyVisibleTransitionsRefreshQuickControls() {
+        val status = MutableStateFlow(VpnStatus())
+        val tile = mutableListOf<Phase>()
+        val widget = mutableListOf<Phase>()
+        fun report(next: VpnStatus) {
+            status.publish(
+                next,
+                { tile.add(status.value.phase) },
+                { widget.add(status.value.phase) },
+            )
+            assertEquals(next, status.value)
+        }
+        report(VpnStatus(first.id, Phase.STARTING))
+        report(VpnStatus(first.id, Phase.CONNECTED))
+        report(VpnStatus(first.id, Phase.CONNECTED, 15, 24, ExitLocation.Unavailable))
+        report(VpnStatus(first.id, Phase.RECONNECTING))
+        report(VpnStatus(second.id, Phase.RECONNECTING))
+        report(VpnStatus(second.id, Phase.CONNECTED))
+        report(VpnStatus(second.id, Phase.FAILED))
+        report(VpnStatus(first.id, Phase.FAILED))
+        report(VpnStatus())
+        report(VpnStatus(second.id, Phase.STARTING))
+        report(VpnStatus())
+        assertEquals(listOf(Phase.STARTING, Phase.FAILED, Phase.STARTING, Phase.IDLE), tile)
+        assertEquals(
+            listOf(
+                Phase.STARTING,
+                Phase.CONNECTED,
+                Phase.RECONNECTING,
+                Phase.CONNECTED,
+                Phase.FAILED,
+                Phase.IDLE,
+                Phase.STARTING,
+                Phase.IDLE,
+            ),
+            widget,
+        )
+    }
+
+    @Test
+    fun widgetClickUsesLatestDefaultWithoutRefreshingForUnrelatedEdits() {
+        val updates = WidgetUpdates()
+        val changed =
+            data.copy(settings = WarpSettings(defaultId = second.id, theme = Appearance.DARK))
+        assertTrue(updates.changed(WarpData(), Phase.IDLE))
+        assertFalse(updates.changed(WarpData(), Phase.IDLE))
+        assertTrue(updates.changed(data, Phase.IDLE))
+        assertFalse(updates.changed(changed, Phase.IDLE))
+        assertEquals(QuickAction.Connect(second.id), quickAction(true, Phase.IDLE, changed))
+        assertEquals(QuickAction.Open, quickAction(false, Phase.IDLE, changed))
+        assertFalse(updates.changed(WarpData(), Phase.CONNECTED))
+        assertEquals(QuickAction.Disconnect, quickAction(true, Phase.CONNECTED, WarpData()))
+        assertFalse(updates.changed(WarpData(), Phase.IDLE))
+        assertTrue(updates.changed(data, Phase.FAILED))
+    }
+
+    @Test
+    fun widgetTracksAvailabilityOfThePinnedServerAcrossRefreshes() {
+        val updates = WidgetUpdates()
+        val server = SubscriptionServer("pin", "Node", "vless", "fixture")
+        val source = Subscription(null, listOf(server), server.id, 1)
+        val profile =
+            first.copy(
+                handshake = Handshake.SUBSCRIPTION,
+                subscriptionId = source.id,
+                serverId = server.id,
+            )
+        val saved = WarpData(profiles = listOf(profile), subscriptions = listOf(source))
+        assertTrue(updates.changed(saved, Phase.IDLE))
+        assertFalse(updates.changed(saved.put(source.copy(updatedAt = 2)), Phase.IDLE))
+        assertTrue(updates.changed(saved.removeSource(source.id), Phase.IDLE))
+        assertFalse(updates.changed(saved.put(source.copy(servers = emptyList())), Phase.IDLE))
+        assertTrue(updates.changed(saved, Phase.IDLE))
+    }
 
     @Test
     fun startupUsesChangesPublishedWhileCapabilitiesAreLoading() = runBlocking {

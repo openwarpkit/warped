@@ -33,49 +33,104 @@ class OfflineDnsBridgeTest {
 
     @Test
     fun freshUdpAssociationsReturnBothDnsFamiliesThroughTun() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        requireOfflineEmulator(context)
-        assertFalse(TProxyService.TProxyIsRunning())
-        val tun = FileDescriptor()
-        val client = FileDescriptor()
-        Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, tun, client)
-        try {
-            Os.fcntlInt(tun, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
-            ServerSocket(0, 4, loopback).use { server ->
-                server.soTimeout = TIMEOUT
-                val config = File.createTempFile("dns-test", ".yml", context.cacheDir)
-                try {
-                    config.writeText(TunBridge.socksConfig(server.localPort))
-                    ParcelFileDescriptor.dup(tun).use { descriptor ->
-                        runBlocking {
-                            TunBridge.startForwarder(
-                                start = {
-                                    TProxyService.TProxyStartService(
-                                        config.absolutePath,
-                                        descriptor.fd,
-                                    )
-                                },
-                                running = { TProxyService.TProxyIsRunning() },
-                                stop = { check(TProxyService.TProxyStopService()) },
-                            )
-                        }
-                        try {
-                            repeat(3) { round ->
-                                val order = if (round == 1) listOf(28, 1) else listOf(1, 28)
-                                exchange(server, client, 48000 + round, order)
-                            }
-                        } finally {
-                            TProxyService.TProxyStopService()
-                        }
-                        assertFalse(TProxyService.TProxyIsRunning())
-                    }
-                } finally {
-                    config.delete()
+        withForwarders(1) { _, server, client ->
+            repeat(3) { round ->
+                val order = if (round == 1) listOf(28, 1) else listOf(1, 28)
+                exchange(server, client, 48000 + round, order)
+            }
+        }
+    }
+
+    @Test
+    fun firstUdpQueryUsesTheNewTunAndSocksPortAfterEachRestart() {
+        withForwarders(6) { round, server, client ->
+            val type = if (round % 2 == 0) 1 else 28
+            exchange(server, client, 48000, listOf(type), round)
+        }
+    }
+
+    @Test
+    fun firstTcpConnectionToPort853ReturnsBytesAfterEachRestart() {
+        withForwarders(4) { round, server, client ->
+            val sequence = 10000 + round * 100
+            val request = short(0x1234) + short(round)
+            val response = short(0x5678) + short(round)
+            val deadline = SystemClock.elapsedRealtime() + TIMEOUT
+            val syn = tcpPacket(sequence, 0, 0x02)
+            assertEquals(syn.size, Os.write(client, syn, 0, syn.size))
+            val synAck = readTcp(client, deadline)
+            assertEquals(0x12, synAck[33].toInt() and 0x17)
+            assertEquals(sequence + 1, synAck.getInt(28))
+            val next = synAck.getInt(24) + 1
+            val data = tcpPacket(sequence + 1, next, 0x18, request)
+            assertEquals(data.size, Os.write(client, data, 0, data.size))
+            server.accept().use { socket ->
+                acceptSocks(socket, command = 1, port = server.localPort)
+                val received = ByteArray(request.size)
+                DataInputStream(socket.getInputStream()).readFully(received)
+                assertTrue(request.contentEquals(received))
+                socket.getOutputStream().write(response)
+                while (true) {
+                    val reply = readTcp(client, deadline)
+                    assertEquals(0x10, reply[33].toInt() and 0x17)
+                    val offset = 20 + ((reply[32].toInt() and 0xf0) ushr 2)
+                    if (reply.capacity() == offset) continue
+                    assertEquals(next, reply.getInt(24))
+                    assertEquals(sequence + 1 + request.size, reply.getInt(28))
+                    val payload = reply.array().copyOfRange(offset, reply.capacity())
+                    assertTrue(response.contentEquals(payload))
+                    break
                 }
             }
+        }
+    }
+
+    private fun withForwarders(count: Int, exercise: (Int, ServerSocket, FileDescriptor) -> Unit) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        requireOfflineEmulator(context)
+        val config = File.createTempFile("dns-test", ".yml", context.cacheDir)
+        val servers = mutableListOf<ServerSocket>()
+        val descriptors = mutableListOf<ParcelFileDescriptor>()
+        try {
+            repeat(count) { round ->
+                assertFalse(TProxyService.TProxyIsRunning())
+                val server = ServerSocket(0, 4, loopback)
+                servers.add(server)
+                server.soTimeout = TIMEOUT
+                config.writeText(TunBridge.socksConfig(server.localPort))
+                val tun = FileDescriptor()
+                val client = FileDescriptor()
+                Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, tun, client)
+                try {
+                    Os.fcntlInt(tun, OsConstants.F_SETFL, OsConstants.O_NONBLOCK)
+                    val descriptor = ParcelFileDescriptor.dup(tun)
+                    descriptors.add(descriptor)
+                    runBlocking {
+                        TunBridge.startForwarder(
+                            start = {
+                                TProxyService.TProxyStartService(config.absolutePath, descriptor.fd)
+                            },
+                            running = { TProxyService.TProxyIsRunning() },
+                            stop = { check(TProxyService.TProxyStopService()) },
+                        )
+                    }
+                    try {
+                        exercise(round, server, client)
+                    } finally {
+                        assertTrue(TProxyService.TProxyStopService())
+                    }
+                    assertFalse(TProxyService.TProxyIsRunning())
+                } finally {
+                    Os.close(tun)
+                    Os.close(client)
+                }
+            }
+            assertEquals(count, descriptors.map { it.fd }.distinct().size)
+            assertEquals(count, servers.map { it.localPort }.distinct().size)
         } finally {
-            Os.close(tun)
-            Os.close(client)
+            descriptors.forEach { it.close() }
+            servers.forEach { it.close() }
+            config.delete()
         }
     }
 
@@ -84,16 +139,17 @@ class OfflineDnsBridgeTest {
         client: FileDescriptor,
         port: Int,
         order: List<Int>,
+        round: Int = 0,
     ) {
-        val queries = order.associateWith { type -> query(type, port) }
+        val queries = order.associateWith { type -> query(type, port + round) }
         for (payload in queries.values) {
-            val request = packet(payload, port)
+            val request = udpPacket(payload, port)
             assertEquals(request.size, Os.write(client, request, 0, request.size))
         }
         server.accept().use { control ->
             DatagramSocket(0, loopback).use { relay ->
                 relay.soTimeout = TIMEOUT
-                associate(control, relay.localPort)
+                acceptSocks(control, command = 3, port = relay.localPort)
                 val replies = mutableListOf<DatagramPacket>()
                 val pending = queries.toMutableMap()
                 repeat(queries.size) {
@@ -141,7 +197,7 @@ class OfflineDnsBridgeTest {
         }
     }
 
-    private fun associate(socket: Socket, port: Int) {
+    private fun acceptSocks(socket: Socket, command: Int, port: Int) {
         assertTrue(socket.inetAddress.isLoopbackAddress)
         socket.soTimeout = TIMEOUT
         val input = DataInputStream(socket.getInputStream())
@@ -152,7 +208,7 @@ class OfflineDnsBridgeTest {
         assertTrue(0.toByte() in methods)
         output.write(byteArrayOf(5, 0))
         assertEquals(5, input.readUnsignedByte())
-        assertEquals(3, input.readUnsignedByte())
+        assertEquals(command, input.readUnsignedByte())
         assertEquals(0, input.readUnsignedByte())
         val addressLength =
             when (input.readUnsignedByte()) {
@@ -161,7 +217,13 @@ class OfflineDnsBridgeTest {
                 3 -> input.readUnsignedByte()
                 else -> throw AssertionError()
             }
-        input.readFully(ByteArray(addressLength + 2))
+        val address = ByteArray(addressLength)
+        input.readFully(address)
+        val targetPort = input.readUnsignedShort()
+        if (command == 1) {
+            assertTrue(address.contentEquals(resolverIp))
+            assertEquals(853, targetPort)
+        }
         output.write(byteArrayOf(5, 0, 0, 1) + loopback.address + short(port))
     }
 
@@ -192,13 +254,50 @@ class OfflineDnsBridgeTest {
         return packet.copyOf(Os.read(client, packet, 0, packet.size))
     }
 
-    private fun packet(payload: ByteArray, port: Int): ByteArray {
-        val packet = ByteBuffer.allocate(28 + payload.size)
-        packet.putShort(0x4500).putShort(packet.capacity().toShort()).putInt(0)
-        packet.putShort(0x4011).putShort(0).put(clientIp).put(resolverIp)
-        val sum = (0 until 20 step 2).sumOf { word(packet.array(), it) }
+    private fun readTcp(client: FileDescriptor, deadline: Long): ByteBuffer {
+        var data = readTun(client, deadline)
+        if (isLoopbackDad(data)) data = readTun(client, deadline)
+        assertTrue(data.size >= 40)
+        assertEquals(0x45, data[0].toInt())
+        assertEquals(6, data[9].toInt())
+        assertEquals(data.size, word(data, 2))
+        assertTrue(data.copyOfRange(12, 16).contentEquals(resolverIp))
+        assertTrue(data.copyOfRange(16, 20).contentEquals(clientIp))
+        assertEquals(853, word(data, 20))
+        assertEquals(48001, word(data, 22))
+        return ByteBuffer.wrap(data)
+    }
+
+    private fun checksum(data: ByteArray, from: Int, end: Int, initial: Int = 0): Short {
+        val sum = initial + (from until end step 2).sumOf { word(data, it) }
         val folded = (sum and 0xffff) + (sum ushr 16)
-        packet.putShort(10, ((folded and 0xffff) + (folded ushr 16)).inv().toShort())
+        return ((folded and 0xffff) + (folded ushr 16)).inv().toShort()
+    }
+
+    private fun ipv4(protocol: Int, length: Int): ByteBuffer {
+        val packet = ByteBuffer.allocate(20 + length)
+        packet.putShort(0x4500).putShort(packet.capacity().toShort()).putInt(0)
+        packet.putShort((0x4000 or protocol).toShort()).putShort(0).put(clientIp).put(resolverIp)
+        packet.putShort(10, checksum(packet.array(), 0, 20))
+        return packet
+    }
+
+    private fun tcpPacket(
+        sequence: Int,
+        ack: Int,
+        flags: Int,
+        payload: ByteArray = byteArrayOf(),
+    ): ByteArray {
+        val length = 20 + payload.size
+        val packet = ipv4(6, length)
+        packet.putShort(48001.toShort()).putShort(853).putInt(sequence).putInt(ack)
+        packet.putShort((0x5000 or flags).toShort()).putShort(8192).putInt(0).put(payload)
+        packet.putShort(36, checksum(packet.array(), 12, packet.capacity(), 6 + length))
+        return packet.array()
+    }
+
+    private fun udpPacket(payload: ByteArray, port: Int): ByteArray {
+        val packet = ipv4(17, 8 + payload.size)
         packet.putShort(port.toShort()).putShort(53)
         packet.putShort((payload.size + 8).toShort()).putShort(0).put(payload)
         return packet.array()
