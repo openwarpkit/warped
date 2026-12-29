@@ -1,0 +1,274 @@
+name: Android release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NDK: 28.2.13676358
+  BUILD_TOOLS: 37.0.0
+  RUST: 1.101.0
+
+jobs:
+  source:
+    if: >-
+      github.repository == 'openwarpkit/warped' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      code: ${{ steps.meta.outputs.code }}
+      core: ${{ steps.meta.outputs.core }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: meta
+        name: Check release commit and version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            test "$GITHUB_REF" = "refs/tags/$TAG"
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)"
+          fi
+          python3 -B -m unittest discover -s scripts -p 'test_android_release.py'
+          python3 -I scripts/android_release.py resolve --tag "$TAG" >> "$GITHUB_OUTPUT"
+
+  native:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+          - abi: x86_64
+            target: x86_64-linux-android
+    env:
+      ABI: ${{ matrix.abi }}
+      TARGET: ${{ matrix.target }}
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 6
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 2
+      CARGO_BUILD_JOBS: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: native
+        with:
+          key: native-v1-${{ runner.os }}-${{ env.ABI }}-${{ env.RUST }}-${{ env.NDK }}-${{ needs.source.outputs.core }}-${{ hashFiles('native/*.py', 'native/*.cmake') }}
+          path: |
+            native/build/jniLibs
+            native/build/receipts
+            native/build/helpers
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          repository: openwarpkit/warped-core
+          ref: ${{ needs.source.outputs.core }}
+          path: build/warped-core
+          persist-credentials: false
+      - name: Install native toolchain
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends libclang-dev ninja-build
+          sdkmanager --install "ndk;$NDK"
+          rustup toolchain install "$RUST" --profile minimal --target "$TARGET"
+      - name: Build Android core and transports
+        if: steps.native.outputs.cache-hit != 'true'
+        run: |
+          export RUSTUP_TOOLCHAIN="$RUST" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          python3 -B native/prepare.py --source build/warped-core --abi "$ABI"
+          if [[ "$ABI" != armeabi-v7a ]]; then
+            python3 -B native/helpers.py --abi "$ABI"
+          fi
+      - name: Verify native receipts
+        run: |
+          python3 -B native/prepare.py --abi "$ABI" --check-only
+          if [[ "$ABI" != armeabi-v7a ]]; then
+            python3 -B native/helpers.py --abi "$ABI" --check-only
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-${{ matrix.abi }}
+          path: |
+            native/build/jniLibs
+            native/build/receipts
+            native/build/helpers
+          if-no-files-found: error
+          retention-days: 2
+
+  package:
+    needs: [source, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+      CODE: ${{ needs.source.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: native-*
+          path: native/build
+          merge-multiple: true
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: Install Android SDK
+        run: sdkmanager --channel=3 "platforms;android-37.1" "build-tools;$BUILD_TOOLS"
+      - name: Check native inputs
+        run: |
+          python3 -B native/prepare.py --check-only
+          python3 -B native/helpers.py --check-only
+      - name: Test, lint and package four APKs
+        run: |
+          ./gradlew --no-daemon --max-workers=3 -PwarpedNative=true -PwarpedSplitApks=true \
+            -PwarpedVersionName="$VERSION" -PwarpedVersionCode="$CODE" \
+            formatCheck :app:testDebugUnitTest :app:lintRelease :app:assembleRelease
+          python3 -I scripts/android_release.py collect --tag "v$VERSION" \
+            --input app/build/outputs/apk/release --output build/unsigned
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned-apks
+          path: build/unsigned/*.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: r8-mapping-${{ env.VERSION }}
+          path: app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 90
+
+  sign:
+    needs: [source, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-apks
+          path: build/unsigned
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install signing tools
+        run: sdkmanager --channel=3 "build-tools;$BUILD_TOOLS"
+      - name: Sign and verify Warped
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/warped.XXXXXXXX")
+          trap 'rm -f "$key"' EXIT
+          test -n "$ANDROID_KEYSTORE_PASSWORD"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset ANDROID_KEYSTORE_BASE64
+          python3 -I scripts/android_release.py sign --tag "v$VERSION" --input build/unsigned \
+            --output dist --keystore "$key"
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'release'
+        with:
+          name: warped-${{ env.VERSION }}
+          path: dist/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'release'
+    needs: [source, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      attestations: write
+      id-token: write
+    env:
+      VERSION: ${{ needs.source.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: warped-${{ env.VERSION }}
+          path: dist
+      - name: Check files before upload
+        working-directory: dist
+        run: sha256sum --strict --check SHA256SUMS
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: dist/*
+          create-storage-record: false
+      - name: Attach files to the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ github.event.release.id }}
+        run: |
+          tag="v$VERSION"
+          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          test "$(gh api "$endpoint" --jq .tag_name)" = "$tag"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$(git rev-parse HEAD)"
+          gh api "$endpoint" --jq '.body // ""' > "$RUNNER_TEMP/original.md"
+          python3 -I scripts/android_release.py notes --tag "$tag" \
+            --input "$RUNNER_TEMP/original.md" > "$RUNNER_TEMP/notes.md"
+          for path in dist/*; do
+            file=$(basename "$path")
+            digest=$(gh api "$endpoint" --jq ".assets[] | select(.name == \"$file\") | .digest")
+            if [[ -z "$digest" ]]; then
+              gh release upload "$tag" "$path"
+            else
+              test "$digest" = "sha256:$(sha256sum "$path" | cut -d ' ' -f1)"
+            fi
+          done
+          gh release edit "$tag" --notes-file "$RUNNER_TEMP/notes.md"
+          gh api "$endpoint" --jq '.assets[] | [.name, .digest] | @tsv' > "$RUNNER_TEMP/assets.tsv"
+          for path in dist/*; do
+            printf -v expected '%s\tsha256:%s' "$(basename "$path")" "$(sha256sum "$path" | cut -d ' ' -f1)"
+            grep -Fxq "$expected" "$RUNNER_TEMP/assets.tsv"
+          done

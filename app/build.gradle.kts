@@ -10,8 +10,15 @@ apply(from = rootProject.file("gradle/aether.gradle.kts"))
 
 val supportedAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val requestedAbi = providers.gradleProperty("warpedAbi").orNull
+val splitApks = providers.gradleProperty("warpedSplitApks").orNull?.toBooleanStrict() == true
+val releaseName = providers.gradleProperty("warpedVersionName").orNull
+val releaseCode = providers.gradleProperty("warpedVersionCode").orNull?.toInt()
 
 require(requestedAbi == null || requestedAbi in supportedAbis)
+
+require(!splitApks || requestedAbi == null)
+
+require((releaseName == null) == (releaseCode == null))
 
 val abis = requestedAbi?.let { listOf(it) } ?: supportedAbis
 val coreSource =
@@ -59,15 +66,21 @@ android {
         applicationId = "org.openwarpkit.warped"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
-        versionCode = libs.versions.versionCode.get().toInt()
-        versionName = libs.versions.versionName.get()
+        versionCode = releaseCode ?: libs.versions.versionCode.get().toInt()
+        versionName = releaseName ?: libs.versions.versionName.get()
         testInstrumentationRunner =
             if (providers.gradleProperty("warpedWifiLab").orNull == "true")
                 "org.openwarpkit.warped.WifiLabRunner"
             else "androidx.test.runner.AndroidJUnitRunner"
-        ndk {
-            if (requestedAbi == null) abiFilters.addAll(setOf("arm64-v8a", "armeabi-v7a", "x86_64"))
-            else abiFilters.add(requireNotNull(requestedAbi))
+        ndk { abiFilters.addAll(abis) }
+    }
+
+    if (splitApks) {
+        splits.abi {
+            isEnable = true
+            reset()
+            include(*supportedAbis.toTypedArray())
+            isUniversalApk = true
         }
     }
 
