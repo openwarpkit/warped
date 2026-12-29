@@ -21,6 +21,7 @@ import org.openwarpkit.warped.engine.EngineRequest
 import org.openwarpkit.warped.engine.EngineSession
 import org.openwarpkit.warped.engine.EngineSnapshot
 import org.openwarpkit.warped.engine.EngineState
+import org.openwarpkit.warped.model.Carrier
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.Protocol
@@ -54,9 +55,10 @@ class TunnelSessionTest {
         val statuses = mutableListOf<VpnStatus>()
         var cancelOn = ""
         var stopFailures = 0
-        var failStart = false
+        var startError: SubscriptionError? = null
         var helperStarts = 0
         var helperRunning = false
+        override var udpHandoff = false
         private var forwarding = false
         private val route =
             Route(selected, source, Uplink(7, Transport.WIFI), emptySet(), false, false)
@@ -91,7 +93,7 @@ class TunnelSessionTest {
         override suspend fun start(server: SubscriptionServer): String {
             check(!helperRunning && !forwarding)
             assertEquals(this@TunnelSessionTest.server, server)
-            if (failStart) throw SubscriptionException(SubscriptionError.ENGINE_FAILED)
+            startError?.let { throw SubscriptionException(it) }
             helperRunning = true
             helperStarts++
             actions += "startHelper"
@@ -218,10 +220,41 @@ class TunnelSessionTest {
     @Test
     fun helperStartupErrorsDoNotStartAnEngineOrOpenTheTun() {
         val lab = Lab()
-        lab.failStart = true
+        lab.startError = SubscriptionError.ENGINE_FAILED
         val error = assertThrows(TunnelFailure::class.java) { runBlocking { lab.session.run() } }
         assertEquals(R.string.warped_proxy_failed, error.stringId)
         assertTrue(lab.requests.isEmpty() && lab.actions.isEmpty())
+    }
+
+    @Test
+    fun unsupportedSubscriptionShowsServerErrorBeforeStartingTheCore() {
+        val lab = Lab()
+        lab.startError = SubscriptionError.UNSUPPORTED_SERVER
+        val error = assertThrows(TunnelFailure::class.java) { runBlocking { lab.session.run() } }
+        assertEquals(R.string.warped_unsupported_server, error.stringId)
+        assertTrue(lab.requests.isEmpty() && lab.actions.isEmpty())
+    }
+
+    @Test
+    fun carrierFailuresIdentifyTheSelectedServiceWithoutMislabelingOtherErrors() {
+        for ((carrier, code, message) in
+            listOf(
+                Triple(Carrier.PSIPHON, "CORE_PSIPHON", R.string.warped_psiphon_failed),
+                Triple(Carrier.TOR, "CORE_TOR", R.string.warped_tor_failed),
+            )) {
+            val candidate =
+                WarpProfile(name = "WARP", protocol = Protocol.MASQUE_H2, carrier = carrier)
+            val lab = Lab(candidate, null)
+            lab.states.add(EngineSnapshot(EngineState.FAILED, error = code))
+            val failure =
+                assertThrows(TunnelFailure::class.java) { runBlocking { lab.session.run() } }
+            assertEquals(message, failure.stringId)
+            assertFalse("forward" in lab.actions)
+            assertEquals(1, lab.actions.count { it == "release" })
+            assertEquals(message, carrier.startupError())
+            assertEquals(R.string.warped_failed, carrier.startupError("CORE_IDENTITY"))
+        }
+        assertEquals(R.string.warped_failed, Carrier.DIRECT.startupError("CORE_PSIPHON"))
     }
 
     @Test
@@ -238,6 +271,47 @@ class TunnelSessionTest {
         assertTrue(job.isCancelled)
         assertFalse("forward" in lab.actions)
         assertTrue("stopHelper" in lab.actions)
+    }
+
+    @Test
+    fun autoGatewayCanRetryOnceWithTheSameAuthenticatedHelper() = runBlocking {
+        val lab = Lab()
+        lab.udpHandoff = true
+        lab.states.add(EngineSnapshot(EngineState.FAILED, error = "CORE_NO_ENDPOINT"))
+        lab.states.add(handedOff)
+        lab.untilConnected(1)
+        assertEquals(2, lab.requests.size)
+        assertTrue(lab.requests.all { it.udpHandoff })
+        assertNull(lab.requests.first().option("--peer"))
+        assertEquals(
+            profile.alternateHandshakeGateway()?.endpoint,
+            lab.requests.last().option("--peer"),
+        )
+        assertEquals(1, lab.requests.map { it.option("--handshake-via") }.distinct().size)
+        assertEquals(1, lab.helperStarts)
+        assertEquals(1, lab.actions.count { it == "stopHelper" })
+        assertNull(profile.copy(team = "team").alternateHandshakeGateway())
+        assertNull(profile.copy(endpoint = "192.0.2.1:443").alternateHandshakeGateway())
+        assertNull(profile.copy(handshake = Handshake.DIRECT).alternateHandshakeGateway())
+        assertNull(profile.copy(protocol = Protocol.MIM).alternateHandshakeGateway())
+    }
+
+    @Test
+    fun subscriptionFailuresAreBoundedAndDoNotMislabelRegistrationProblems() {
+        assertEquals(60L, profile.startupTimeout.inWholeSeconds)
+        assertEquals(360L, WarpProfile().startupTimeout.inWholeSeconds)
+        assertEquals(R.string.warped_handshake_failed, profile.startupError())
+        assertEquals(R.string.warped_failed, profile.startupError("CORE_IDENTITY"))
+        for (code in listOf("CORE_HANDOFF", "CORE_MASQUE", "CORE_EXIT")) {
+            val lab = Lab()
+            lab.states.add(EngineSnapshot(EngineState.FAILED, error = code))
+            val problem =
+                assertThrows(TunnelFailure::class.java) { runBlocking { lab.session.run() } }
+            assertEquals(R.string.warped_handshake_failed, problem.stringId)
+            assertFalse(lab.helperRunning)
+            assertFalse("forward" in lab.actions)
+            assertEquals(1, lab.requests.size)
+        }
     }
 
     @Test

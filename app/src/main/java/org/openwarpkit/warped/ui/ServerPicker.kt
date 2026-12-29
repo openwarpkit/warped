@@ -1,0 +1,308 @@
+package org.openwarpkit.warped.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Stop
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import org.openwarpkit.warped.R
+import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.WarpedState
+import org.openwarpkit.warped.subscription.Subscription
+import org.openwarpkit.warped.subscription.SubscriptionError
+import org.openwarpkit.warped.subscription.SubscriptionException
+import org.openwarpkit.warped.subscription.SubscriptionServer
+import org.openwarpkit.warped.subscription.XrayHandshakeHelper
+
+internal class ServerResults : ViewModel() {
+    private val bySource = mutableMapOf<String, Pair<Long, MutableMap<String, Int?>>>()
+
+    var sourceId by mutableStateOf<String?>(null)
+        private set
+
+    private var testOnOpen = false
+    private var testingVersion: Long? = null
+    private var task: Job? = null
+    var pending by mutableStateOf(emptySet<String>())
+        private set
+
+    fun open(id: String, test: Boolean) {
+        stop()
+        sourceId = id
+        testOnOpen = test
+    }
+
+    fun close() {
+        stop()
+        testOnOpen = false
+        sourceId = null
+    }
+
+    fun onSource(source: Subscription, blocked: Boolean) {
+        if (source.id != sourceId) return
+        if (blocked || testingVersion != source.updatedAt) stop()
+        if (testOnOpen && !blocked) {
+            testOnOpen = false
+            start(source, source.servers)
+        }
+    }
+
+    fun stop() {
+        task?.cancel()
+        task = null
+        pending = emptySet()
+        testingVersion = null
+    }
+
+    fun start(source: Subscription, servers: List<SubscriptionServer>) {
+        if (task != null || servers.isEmpty() || sourceId != source.id) return
+        val results = forSource(source)
+        pending = servers.mapTo(mutableSetOf()) { it.id }
+        testingVersion = source.updatedAt
+        val helper = XrayHandshakeHelper()
+        val job =
+            viewModelScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    testServers(servers, helper::measure) { batch, values ->
+                        batch.forEachIndexed { i, node -> results[node.id] = values[i] }
+                        pending = pending - batch.map { it.id }.toSet()
+                    }
+                } finally {
+                    if (task === currentCoroutineContext()[Job]) {
+                        pending = emptySet()
+                        task = null
+                        testingVersion = null
+                    }
+                }
+            }
+        task = job
+        job.start()
+    }
+
+    fun forSource(source: Subscription): MutableMap<String, Int?> {
+        bySource[source.id]
+            ?.takeIf { it.first == source.updatedAt }
+            ?.let {
+                return it.second
+            }
+        val results = mutableStateMapOf<String, Int?>()
+        bySource[source.id] = source.updatedAt to results
+        return results
+    }
+}
+
+internal suspend fun testServers(
+    servers: List<SubscriptionServer>,
+    measure: suspend (List<SubscriptionServer>) -> List<Int?>,
+    publish: (List<SubscriptionServer>, List<Int?>) -> Unit,
+) {
+    for (batch in servers.chunked(5)) {
+        currentCoroutineContext().ensureActive()
+        val results =
+            try {
+                measure(batch).also { check(it.size == batch.size) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (e is SubscriptionException && e.reason == SubscriptionError.ALREADY_RUNNING)
+                    return
+                List(batch.size) { null }
+            }
+        currentCoroutineContext().ensureActive()
+        publish(batch, results)
+    }
+}
+
+@Composable
+internal fun ServerPicker(
+    source: Subscription,
+    selectedId: String?,
+    state: WarpedState,
+    results: ServerResults,
+    onSelect: (SubscriptionServer) -> Unit,
+) {
+    val delays = remember(source.id, source.updatedAt) { results.forSource(source) }
+    var search by rememberSaveable(source.id) { mutableStateOf("") }
+    val query = search.trim()
+    val visible =
+        remember(query, source.servers) {
+            if (query.isEmpty()) source.servers
+            else
+                source.servers.filter {
+                    it.publicName().contains(query, ignoreCase = true) ||
+                        it.protocol.contains(query, ignoreCase = true)
+                }
+        }
+    val blocked = state.phase == Phase.STARTING || state.phase == Phase.RECONNECTING || state.busy
+    val running = results.pending.isNotEmpty()
+    LaunchedEffect(source.id, source.updatedAt, blocked) { results.onSource(source, blocked) }
+    BackHandler(onBack = results::close)
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("server-page")) {
+        val compact = maxWidth < 360.dp * LocalDensity.current.fontScale
+        Column(Modifier.fillMaxSize()) {
+            Header(R.string.warped_server, onBack = results::close) {
+                val label =
+                    stringResource(
+                        if (running) R.string.warped_stop_testing else R.string.warped_test_servers,
+                    )
+                val icon = if (running) Icons.Outlined.Stop else Icons.Outlined.Speed
+                val enabled = running || (!blocked && visible.isNotEmpty())
+                val check = {
+                    if (running) results.stop() else results.start(source, visible)
+                }
+                if (compact) {
+                    IconButton(onClick = check, enabled = enabled) { Icon(icon, label) }
+                } else {
+                    TextButton(onClick = check, enabled = enabled) {
+                        Icon(icon, null, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(label)
+                    }
+                }
+            }
+            if (source.servers.size > 8 || search.isNotEmpty()) {
+                SearchField(search, Modifier.padding(horizontal = 20.dp).testTag("server-search")) {
+                    search = it
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(3.dp)) {
+                if (running) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            key(source.id, query) {
+                val initial = remember {
+                    if (query.isBlank())
+                        (visible.indexOfFirst { it.id == selectedId } - 2).coerceAtLeast(0)
+                    else 0
+                }
+                LazyColumn(
+                    state = rememberLazyListState(initialFirstVisibleItemIndex = initial),
+                    modifier =
+                        Modifier.fillMaxWidth()
+                            .weight(1f)
+                            .imePadding()
+                            .selectableGroup()
+                            .testTag("server-list"),
+                    contentPadding = PaddingValues(bottom = 16.dp),
+                ) {
+                    items(visible, key = { it.id }) { node ->
+                        val latency = delays[node.id]
+                        val checking = node.id in results.pending
+                        val status =
+                            when {
+                                checking -> stringResource(R.string.warped_testing)
+                                latency != null -> stringResource(R.string.warped_delay, latency)
+                                delays.containsKey(node.id) ->
+                                    stringResource(R.string.warped_no_response)
+                                else -> null
+                            }
+                        val colors = MaterialTheme.colorScheme
+                        val statusColor =
+                            when {
+                                checking -> colors.onSurfaceVariant
+                                latency != null -> colors.tertiary
+                                else -> colors.error
+                            }
+                        val selected = node.id == selectedId
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(
+                                    if (selected) colors.primary.copy(alpha = 0.08f)
+                                    else colors.surface,
+                                )
+                                .padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                Modifier.weight(1f)
+                                    .selectable(
+                                        selected,
+                                        enabled = !state.busy,
+                                        role = Role.RadioButton,
+                                        onClick = { onSelect(node) },
+                                    )
+                                    .heightIn(min = 68.dp)
+                                    .padding(
+                                        start = 20.dp,
+                                        end = 12.dp,
+                                        top = 10.dp,
+                                        bottom = 10.dp,
+                                    ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                RadioButton(selected = selected, onClick = null)
+                                Column(
+                                    Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        node.publicName(),
+                                        color = colors.onSurface,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style =
+                                            if (selected) MaterialTheme.typography.titleMedium
+                                            else MaterialTheme.typography.bodyLarge,
+                                    )
+                                    Text(
+                                        node.protocol.uppercase(),
+                                        color = colors.onSurfaceVariant,
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                    if (compact && status != null)
+                                        Text(
+                                            status,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = statusColor,
+                                        )
+                                }
+                                if (!compact && status != null) {
+                                    Text(
+                                        status,
+                                        modifier = Modifier.widthIn(max = 104.dp),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = statusColor,
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { results.start(source, listOf(node)) },
+                                enabled = !blocked && !running,
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Speed,
+                                    stringResource(R.string.warped_test_server),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

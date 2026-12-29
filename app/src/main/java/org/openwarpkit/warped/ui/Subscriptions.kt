@@ -20,8 +20,10 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,6 +55,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import org.openwarpkit.warped.R
 import org.openwarpkit.warped.model.ImportedSource
+import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.WarpedActions
 import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.subscription.Subscription
@@ -93,6 +96,7 @@ internal fun ColumnScope.Subscriptions(
     state: WarpedState,
     actions: WarpedActions,
     onAdd: () -> Unit,
+    onServers: (String, Boolean) -> Unit,
 ) {
     Header(R.string.warped_subscriptions) {
         if (state.subscriptions.isNotEmpty()) {
@@ -112,7 +116,11 @@ internal fun ColumnScope.Subscriptions(
                 title = stringResource(R.string.warped_no_servers),
                 message = stringResource(R.string.warped_handshake_only),
             )
-            Button(onClick = onAdd, enabled = !state.busy) {
+            Button(
+                onClick = onAdd,
+                enabled = !state.busy,
+                colors = ButtonDefaults.filledTonalButtonColors(),
+            ) {
                 Text(stringResource(R.string.warped_add_subscription))
             }
         }
@@ -132,14 +140,19 @@ internal fun ColumnScope.Subscriptions(
             }
         }
         items(state.subscriptions, key = { it.id }) { source ->
-            SourceRow(source, state.busy, actions)
+            SourceRow(source, state, actions, onServers)
         }
     }
 }
 
 @Composable
-private fun SourceRow(source: Subscription, busy: Boolean, actions: WarpedActions) {
-    var selecting by rememberSaveable { mutableStateOf(false) }
+private fun SourceRow(
+    source: Subscription,
+    state: WarpedState,
+    actions: WarpedActions,
+    onServers: (String, Boolean) -> Unit,
+) {
+    val busy = state.busy
     var deleting by rememberSaveable { mutableStateOf(false) }
     val name = remember(source) { source.publicName() }
     val updated =
@@ -168,7 +181,7 @@ private fun SourceRow(source: Subscription, busy: Boolean, actions: WarpedAction
                         role = Role.Button,
                         onClickLabel = stringResource(R.string.warped_server),
                     ) {
-                        selecting = true
+                        onServers(source.id, false)
                     }
                     .padding(start = 20.dp, top = 20.dp, bottom = 20.dp, end = 8.dp),
         ) {
@@ -191,6 +204,24 @@ private fun SourceRow(source: Subscription, busy: Boolean, actions: WarpedAction
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        IconButton(
+            enabled =
+                !busy &&
+                    source.servers.isNotEmpty() &&
+                    state.phase != Phase.STARTING &&
+                    state.phase != Phase.RECONNECTING,
+            onClick = {
+                onServers(source.id, true)
+            },
+        ) {
+            Icon(
+                Icons.Outlined.Speed,
+                stringResource(
+                    if (direct == null) R.string.warped_test_servers
+                    else R.string.warped_test_server,
+                ),
+            )
+        }
         if (source.url != null) {
             IconButton(enabled = !busy, onClick = { actions.refreshSubscription(source.id) }) {
                 Icon(Icons.Outlined.Refresh, stringResource(R.string.warped_refresh))
@@ -198,17 +229,6 @@ private fun SourceRow(source: Subscription, busy: Boolean, actions: WarpedAction
         }
         IconButton(enabled = !busy, onClick = { deleting = true }) {
             Icon(Icons.Outlined.DeleteOutline, stringResource(R.string.warped_delete_subscription))
-        }
-    }
-    if (selecting) {
-        ChoiceDialog(
-            title = R.string.warped_server,
-            labels = source.servers.map { it.publicName() },
-            selected = source.servers.indexOfFirst { it.id == source.selectedId },
-            onDismiss = { selecting = false },
-        ) {
-            selecting = false
-            actions.selectServer(source.id, source.servers[it].id)
         }
     }
     if (deleting) {

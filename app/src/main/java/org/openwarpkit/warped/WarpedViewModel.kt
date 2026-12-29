@@ -1,6 +1,7 @@
 package org.openwarpkit.warped
 
 import android.app.Application
+import android.content.Intent
 import android.content.pm.ApplicationInfo
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -123,6 +124,7 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
                         phase = status.phase,
                         uploaded = status.uploaded,
                         downloaded = status.downloaded,
+                        exit = status.exit,
                     )
                 }
             }
@@ -302,6 +304,16 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
                 withContext(Dispatchers.IO) {
                     val manager = application.packageManager
                     @Suppress("DEPRECATION")
+                    val launchable =
+                        listOf(Intent.CATEGORY_LAUNCHER, Intent.CATEGORY_LEANBACK_LAUNCHER)
+                            .flatMap { category ->
+                                manager.queryIntentActivities(
+                                    Intent(Intent.ACTION_MAIN).addCategory(category),
+                                    0,
+                                )
+                            }
+                            .mapTo(hashSetOf()) { it.activityInfo.packageName }
+                    @Suppress("DEPRECATION")
                     manager
                         .getInstalledApplications(0)
                         .asSequence()
@@ -310,7 +322,9 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
                                 it.flags and ApplicationInfo.FLAG_INSTALLED != 0
                         }
                         .map { AppEntry(it.packageName, it.loadLabel(manager).toString()) }
-                        .sortedBy { it.label.lowercase() }
+                        .sortedWith(
+                            compareBy({ it.packageName !in launchable }, { it.label.lowercase() }),
+                        )
                         .toList()
                 }
             ui.update { it.copy(apps = list) }

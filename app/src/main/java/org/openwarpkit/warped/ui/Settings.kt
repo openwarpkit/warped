@@ -1,18 +1,10 @@
 package org.openwarpkit.warped.ui
 
 import android.content.Intent
+import android.os.Build
 import android.provider.Settings as AndroidSettings
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bolt
@@ -24,27 +16,18 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SignalCellularAlt
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Wifi
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 import org.openwarpkit.warped.R
-import org.openwarpkit.warped.model.AppEntry
 import org.openwarpkit.warped.model.Appearance
+import org.openwarpkit.warped.model.SplitMode
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpedActions
 import org.openwarpkit.warped.model.WarpedState
@@ -116,7 +99,7 @@ internal fun ColumnScope.Settings(
 ) {
     val context = LocalContext.current
     val settings = state.settings
-    val count = settings.excludedApps.size
+    val split = SplitDraft(settings)
     var confirmKillSwitch by rememberSaveable { mutableStateOf(false) }
     var chooseDns by rememberSaveable { mutableStateOf(false) }
     Header(R.string.settings)
@@ -142,8 +125,16 @@ internal fun ColumnScope.Settings(
             LinkRow(
                 title = R.string.splt_tunneling,
                 subtitle =
-                    if (count == 0) stringResource(R.string.all_apps_tunneled)
-                    else pluralStringResource(R.plurals.apps_bypassed, count, count),
+                    when {
+                        split.mode == SplitMode.OFF -> stringResource(R.string.all_apps_tunneled)
+                        split.mode == SplitMode.BYPASS && split.selected.isNotEmpty() ->
+                            pluralStringResource(
+                                R.plurals.apps_bypassed,
+                                split.selected.size,
+                                split.selected.size,
+                            )
+                        else -> stringResource(split.mode.label) + " · " + split.selected.size
+                    },
                 icon = Icons.Outlined.Apps,
                 enabled = !state.busy,
                 onClick = onApps,
@@ -161,13 +152,17 @@ internal fun ColumnScope.Settings(
             ChoiceRow(
                 title = R.string.display_theme,
                 value = settings.theme,
-                options = Appearance.entries,
+                options =
+                    Appearance.entries.filter {
+                        it != Appearance.ADAPTIVE || Build.VERSION.SDK_INT >= 31
+                    },
                 label = {
                     stringResource(
                         when (it) {
                             Appearance.SYSTEM -> R.string.automatic
                             Appearance.LIGHT -> R.string.light
                             Appearance.DARK -> R.string.dark
+                            Appearance.ADAPTIVE -> R.string.warped_adaptive
                         },
                     )
                 },
@@ -201,100 +196,5 @@ internal fun ColumnScope.Settings(
             confirmKillSwitch = false
             actions.saveSettings(settings.copy(killSwitch = !settings.killSwitch))
         }
-    }
-}
-
-@Composable
-internal fun ColumnScope.AppExclusions(
-    selected: Set<String>,
-    state: WarpedState,
-    actions: WarpedActions,
-    onChange: (Set<String>) -> Unit,
-    onBack: () -> Unit,
-) {
-    var search by rememberSaveable { mutableStateOf("") }
-    var discard by rememberSaveable { mutableStateOf(false) }
-    var saving by rememberSaveable { mutableStateOf(false) }
-    val saved = state.settings.excludedApps
-    val apps =
-        remember(state.apps, saved) {
-            val missing = saved - state.apps.map { it.packageName }.toSet()
-            (state.apps + missing.map { AppEntry(it, it) }).sortedBy { it.packageName !in saved }
-        }
-    val visible =
-        remember(search, apps) {
-            val query = search.trim()
-            apps.filter {
-                it.label.contains(query, ignoreCase = true) ||
-                    it.packageName.contains(query, ignoreCase = true)
-            }
-        }
-    val back: () -> Unit = {
-        if (!saving) {
-            if (selected != saved) discard = true else onBack()
-        }
-    }
-    LaunchedEffect(saved, state.errorRes, saving) {
-        if (state.errorRes != null) saving = false else if (saving && selected == saved) onBack()
-    }
-    BackHandler(onBack = back)
-    Header(R.string.select_apps_to_exclude, onBack = back) {
-        TextButton(
-            enabled = !state.busy && !saving,
-            onClick = {
-                if (selected == saved) onBack()
-                else {
-                    actions.clearError()
-                    saving = true
-                    actions.saveSettings(state.settings.copy(excludedApps = selected))
-                }
-            },
-        ) {
-            Text(stringResource(R.string.save))
-        }
-    }
-    SearchField(search, Modifier.padding(horizontal = 20.dp)) { search = it }
-    LazyColumn(Modifier.weight(1f).imePadding()) {
-        items(visible, key = { it.packageName }) { app ->
-            val checked = app.packageName in selected
-            Row(
-                modifier =
-                    Modifier.fillMaxWidth()
-                        .toggleable(
-                            value = checked,
-                            enabled = !saving,
-                            role = Role.Checkbox,
-                            onValueChange = {
-                                onChange(
-                                    if (it) selected + app.packageName
-                                    else selected - app.packageName,
-                                )
-                            },
-                        )
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(app.label, style = MaterialTheme.typography.bodyLarge)
-                    if (app.label != app.packageName) {
-                        Text(
-                            app.packageName,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Checkbox(checked = checked, onCheckedChange = null)
-            }
-        }
-    }
-    if (discard) {
-        ConfirmAction(
-            title = R.string.warped_discard_changes,
-            action = R.string.warped_discard,
-            onDismiss = { discard = false },
-            onConfirm = onBack,
-        )
     }
 }

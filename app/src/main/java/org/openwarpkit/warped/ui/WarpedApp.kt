@@ -63,7 +63,7 @@ private enum class Tab(
 
 internal class WarpedNavigation : ViewModel() {
     var editor by mutableStateOf<ProfileDraft?>(null)
-    var exclusions by mutableStateOf<Set<String>?>(null)
+    var split by mutableStateOf<SplitDraft?>(null)
     var importing by mutableStateOf<SubscriptionDraft?>(null)
     private var scanKey: Any? = null
 
@@ -92,9 +92,15 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
     WarpedTheme(state.settings.theme) {
         val navigation = viewModel<WarpedNavigation>()
         val editor = navigation.editor
-        val exclusions = navigation.exclusions
+        val split = navigation.split
         val importing = navigation.importing
-        val root = editor == null && exclusions == null
+        val servers = viewModel<ServerResults>()
+        val serverSource = servers.sourceId?.let { id -> state.subscriptions.find { it.id == id } }
+        val root = editor == null && split == null && serverSource == null
+        val editorState = if (editor != null) rememberSaveableStateHolder() else null
+        LaunchedEffect(servers.sourceId, serverSource == null, state.busy) {
+            if (servers.sourceId != null && serverSource == null && !state.busy) servers.close()
+        }
         val snackbar = remember { SnackbarHostState() }
         val tabs = rememberSaveableStateHolder()
         var tab by rememberSaveable { mutableStateOf(Tab.TUNNELS) }
@@ -131,22 +137,42 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
             ) {
                 Column(Modifier.widthIn(max = 720.dp).fillMaxSize()) {
                     when {
-                        editor != null -> {
-                            ProfileEditor(
-                                draft = editor,
+                        serverSource != null -> {
+                            ServerPicker(
+                                source = serverSource,
+                                selectedId =
+                                    if (editor != null) editor.profile.serverId
+                                    else serverSource.selectedId,
                                 state = state,
-                                actions = actions,
-                                onAddSource = showImport,
-                                onBack = { navigation.editor = null },
-                            )
+                                results = servers,
+                            ) { server ->
+                                if (editor != null) {
+                                    editor.profile = editor.profile.copy(serverId = server.id)
+                                } else {
+                                    actions.selectServer(serverSource.id, server.id)
+                                }
+                                servers.close()
+                            }
                         }
-                        exclusions != null -> {
-                            AppExclusions(
-                                selected = exclusions,
+                        editor != null -> {
+                            checkNotNull(editorState).SaveableStateProvider("editor") {
+                                ProfileEditor(
+                                    draft = editor,
+                                    state = state,
+                                    actions = actions,
+                                    onAddSource = showImport,
+                                    onServers = { servers.open(it, false) },
+                                    onBack = { navigation.editor = null },
+                                )
+                            }
+                        }
+                        split != null -> {
+                            SplitTunneling(
+                                draft = split,
                                 state = state,
                                 actions = actions,
-                                onChange = { navigation.exclusions = it },
-                                onBack = { navigation.exclusions = null },
+                                onChange = { navigation.split = it },
+                                onBack = { navigation.split = null },
                             )
                         }
                         else -> {
@@ -164,14 +190,15 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
                                             },
                                         )
                                     Tab.AUTO -> Automation(state, actions)
-                                    Tab.SUBSCRIPTIONS -> Subscriptions(state, actions, showImport)
+                                    Tab.SUBSCRIPTIONS ->
+                                        Subscriptions(state, actions, showImport, servers::open)
                                     Tab.SETTINGS ->
                                         Settings(
                                             state,
                                             actions,
                                             onDns = { navigation.edit(it, dns = true) },
                                             onApps = {
-                                                navigation.exclusions = state.settings.excludedApps
+                                                navigation.split = SplitDraft(state.settings)
                                                 actions.loadApps()
                                             },
                                         )

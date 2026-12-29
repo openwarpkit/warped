@@ -2,6 +2,7 @@ package org.openwarpkit.warped.vpn
 
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.SplitMode
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.subscription.SubscriptionServer
@@ -106,6 +107,7 @@ internal data class Route(
     val excludedApps: Set<String>,
     val blockOutside: Boolean,
     val monitor: Boolean,
+    val includedApps: Set<String>? = null,
 ) {
     val missingServer: Boolean
         get() = profile?.handshake == Handshake.SUBSCRIPTION && server == null
@@ -137,8 +139,9 @@ internal fun WarpData.route(request: Request, network: Uplink): Route {
         profile,
         profile?.let(::server)?.copy(name = ""),
         network,
-        settings.excludedApps,
+        if (settings.splitMode == SplitMode.BYPASS) settings.excludedApps else emptySet(),
         settings.killSwitch,
         settings.autoConnect,
+        settings.includedApps.takeIf { settings.splitMode == SplitMode.INCLUDE },
     )
 }

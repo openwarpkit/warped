@@ -28,7 +28,11 @@ internal interface EngineSession : AutoCloseable {
 
 internal fun failure(code: String) = EngineSnapshot(EngineState.FAILED, error = code)
 
-internal class EngineRequest(val arguments: List<String>, val manual: ManualNoise?) {
+internal class EngineRequest(
+    val arguments: List<String>,
+    val manual: ManualNoise?,
+    val udpHandoff: Boolean = false,
+) {
     val bind = option("--bind")
     val config = option("--config")?.let(::File)
     val libraryDirectory = option("--native-lib-dir")?.let(::File)
@@ -94,9 +98,13 @@ class AetherEngine internal constructor(private val open: (EngineRequest) -> Eng
     private var terminal = EngineSnapshot(EngineState.STOPPED)
 
     @Synchronized
-    fun start(arguments: List<String>, manual: ManualNoise? = null): Long {
+    fun start(
+        arguments: List<String>,
+        manual: ManualNoise? = null,
+        udpHandoff: Boolean = false,
+    ): Long {
         check(current == 0L)
-        val request = EngineRequest(arguments.toList(), manual)
+        val request = EngineRequest(arguments.toList(), manual, udpHandoff)
         val invalid = request.validate()
         current = nextHandle.incrementAndGet()
         if (invalid != null) {

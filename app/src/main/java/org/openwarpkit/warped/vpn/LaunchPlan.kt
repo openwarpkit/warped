@@ -8,10 +8,9 @@ import org.openwarpkit.warped.model.IpMode
 import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
+import org.openwarpkit.warped.model.checkedProfile
 import org.openwarpkit.warped.model.dnsAddresses
-import org.openwarpkit.warped.model.normalized
 import org.openwarpkit.warped.model.validProxy
-import org.openwarpkit.warped.model.validationError
 
 internal class LaunchPlan(val arguments: List<String>, val manual: ManualNoise?)
 
@@ -22,8 +21,7 @@ internal fun WarpProfile.plan(
     helper: String? = null,
     reconnect: Boolean = false,
 ): LaunchPlan =
-    with(normalized()) {
-        require(validationError() == null)
+    with(checkedProfile()) {
         require(port in 1..65535 && directory.isAbsolute && File(libraries).isAbsolute)
         require((helper != null) == (handshake == Handshake.SUBSCRIPTION))
         if (helper != null) {
@@ -92,8 +90,15 @@ internal fun WarpProfile.plan(
             }
             when (carrier) {
                 Carrier.DIRECT -> Unit
-                Carrier.PSIPHON -> add("--psiphon-reverse")
-                Carrier.TOR -> add("--tor-reverse")
+                Carrier.PSIPHON -> {
+                    add("--psiphon-reverse")
+                    option("--psiphon-bind", "127.0.0.1:0")
+                    if (region.isNotEmpty()) option("--psiphon-region", region)
+                }
+                Carrier.TOR -> {
+                    add("--tor-reverse")
+                    option("--tor-bind", "127.0.0.1:0")
+                }
             }
             when (handshake) {
                 Handshake.DIRECT -> Unit

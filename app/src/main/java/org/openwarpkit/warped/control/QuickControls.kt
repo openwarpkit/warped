@@ -122,6 +122,7 @@ class WarpWidget : AppWidgetProvider() {
                     PendingIntent.FLAG_IMMUTABLE,
                 )
         val views = RemoteViews(context.packageName, R.layout.warp_widget)
+        views.setInt(R.id.widget_icon, "setColorFilter", context.getColor(R.color.warped_meteor))
         views.setTextViewText(R.id.widget_label, context.getString(label))
         views.setOnClickPendingIntent(R.id.widget_button, click)
         manager.updateAppWidget(ids, views)

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import org.openwarpkit.warped.control.WarpTile
 import org.openwarpkit.warped.control.WarpWidget
+import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.storage.WarpRepository
 
@@ -18,10 +19,11 @@ data class VpnStatus(
     val phase: Phase = Phase.IDLE,
     val uploaded: Long = 0,
     val downloaded: Long = 0,
+    val exit: ExitLocation? = null,
 )
 
 class WarpedApplication : Application() {
-    val repository by lazy { WarpRepository(noBackupFilesDir) }
+    val repository by lazy { WarpRepository(this) }
     internal val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     internal val serviceLock = Mutex()
     private val current = MutableStateFlow(VpnStatus())

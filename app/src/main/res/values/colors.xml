@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="background">#FFF9FAFF</color>
-    <color name="background_dark">#FF111521</color>
+    <color name="background">#FFFAF8</color>
+    <color name="background_dark">@color/warped_icon_background</color>
+    <color name="warped_meteor">#F35E01</color>
 </resources>

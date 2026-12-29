@@ -2,13 +2,16 @@
 <resources>
     <style name="Theme.Warped" parent="@style/Theme.AppCompat.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
-        <item name="android:colorPrimary">@color/background</item>
+        <item name="android:colorPrimary">@color/warped_meteor</item>
+        <item name="colorPrimary">@color/warped_meteor</item>
+        <item name="android:colorAccent">@color/warped_meteor</item>
+        <item name="colorAccent">@color/warped_meteor</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
     <style name="Theme.App.Start" parent="@style/Theme.SplashScreen">
-        <item name="windowSplashScreenBackground">@color/background</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/warped_splash</item>
+        <item name="windowSplashScreenBackground">@color/warped_icon_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_warped_foreground</item>
         <item name="postSplashScreenTheme">@style/Theme.Warped</item>
     </style>
 </resources>

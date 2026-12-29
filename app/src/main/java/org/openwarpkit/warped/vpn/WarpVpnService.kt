@@ -36,6 +36,7 @@ import org.openwarpkit.warped.MainActivity
 import org.openwarpkit.warped.R
 import org.openwarpkit.warped.VpnStatus
 import org.openwarpkit.warped.control.WarpWidget
+import org.openwarpkit.warped.engine.engineFor
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.dnsAddresses
 import org.openwarpkit.warped.warped
@@ -199,7 +200,7 @@ class WarpVpnService : VpnService() {
                     bridge.establish(
                         getString(R.string.app_name),
                         emptyList(),
-                        route.excludedApps,
+                        route,
                     )
                 } else bridge.close()
                 currentCoroutineContext().ensureActive()
@@ -214,7 +215,7 @@ class WarpVpnService : VpnService() {
                 return
             }
             warped.error.value = null
-            bridge.establish(profile.name, profile.dnsAddresses(), route.excludedApps)
+            bridge.establish(profile.name, profile.dnsAddresses(), route)
             currentCoroutineContext().ensureActive()
             if (route.missingServer) throw TunnelFailure(R.string.warped_select_server)
             if (route.uplink.type == Transport.NONE) {
@@ -228,6 +229,8 @@ class WarpVpnService : VpnService() {
                     bridge,
                     File(noBackupFilesDir, "identities"),
                     applicationInfo.nativeLibraryDir,
+                    engine = engineFor(profile.carrier),
+                    lookup = ::lookupExit,
                 ) { status ->
                     warped.report(status)
                     if (status.phase != last) {
@@ -278,6 +281,7 @@ class WarpVpnService : VpnService() {
         val builder =
             NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.warped_notification)
+                .setColor(ContextCompat.getColor(this, R.color.warped_meteor))
                 .setContentTitle(name ?: getString(R.string.app_name))
                 .setContentText(getString(label))
                 .setOngoing(true)

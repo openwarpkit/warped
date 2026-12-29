@@ -5,8 +5,7 @@ import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.ManualSettings
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpSettings
-import org.openwarpkit.warped.model.normalized
-import org.openwarpkit.warped.model.validationError
+import org.openwarpkit.warped.model.checkedProfile
 import org.openwarpkit.warped.subscription.Subscription
 import org.openwarpkit.warped.subscription.SubscriptionServer
 
@@ -27,8 +26,7 @@ data class WarpData(
             ?.firstOrNull { it.id == profile.serverId }
 
     fun save(profile: WarpProfile): WarpData {
-        val item = profile.normalized()
-        require(item.validationError() == null)
+        val item = profile.checkedProfile()
         require(profiles.none { it.id != item.id && it.name.equals(item.name, ignoreCase = true) })
         require(item.handshake != Handshake.SUBSCRIPTION || server(item) != null)
         val next =

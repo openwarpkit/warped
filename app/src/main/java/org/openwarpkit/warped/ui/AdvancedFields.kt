@@ -1,5 +1,6 @@
 package org.openwarpkit.warped.ui
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,11 +58,15 @@ internal fun AdvancedFields(draft: ProfileDraft, error: ProfileError?) {
     if (!draft.advanced) return
 
     if (profile.protocol == Protocol.GOOL) {
-        val badNat =
-            invalid &&
-                draft.candidate().copy(sni = "", team = "", accessToken = "").validationError() ==
-                    ProfileError.ADVANCED
-        TechnicalField("NAT64", profile.nat64, badNat) { draft.profile = profile.copy(nat64 = it) }
+        val natError =
+            when (error) {
+                ProfileError.NAT64 -> R.string.warped_invalid_nat64
+                ProfileError.NAT64_IPV6 -> R.string.warped_nat64_ipv6
+                else -> null
+            }
+        TechnicalField("NAT64", profile.nat64, natError) {
+            draft.profile = profile.copy(nat64 = it)
+        }
     }
     if (profile.protocol.masque) {
         GroupLabel("TLS", modifier = Modifier.formField())
@@ -80,7 +86,9 @@ internal fun AdvancedFields(draft: ProfileDraft, error: ProfileError?) {
             invalid &&
                 draft.candidate().copy(nat64 = "", team = "", accessToken = "").validationError() ==
                     ProfileError.ADVANCED
-        TechnicalField("SNI", profile.sni, badSni) { draft.profile = profile.copy(sni = it) }
+        TechnicalField("SNI", profile.sni, R.string.config_error.takeIf { badSni }) {
+            draft.profile = profile.copy(sni = it)
+        }
     }
     GroupLabel("Zero Trust", modifier = Modifier.formField().padding(top = 12.dp))
     val invalidTeam =
@@ -106,19 +114,19 @@ internal fun AdvancedFields(draft: ProfileDraft, error: ProfileError?) {
 private fun TechnicalField(
     protocol: String,
     value: String,
-    invalid: Boolean,
+    @StringRes error: Int?,
     onChange: (String) -> Unit,
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onChange,
         label = { Text(protocol) },
-        modifier = Modifier.formField(),
+        modifier = Modifier.formField().testTag(protocol),
         singleLine = true,
-        isError = invalid,
+        isError = error != null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
     )
-    if (invalid) FormError(R.string.config_error)
+    if (error != null) FormError(error)
 }
 
 @Composable

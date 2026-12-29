@@ -1,14 +1,18 @@
 package org.openwarpkit.warped.ui
 
 import android.app.Activity
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -19,62 +23,77 @@ import androidx.core.view.WindowCompat
 import org.openwarpkit.warped.R
 import org.openwarpkit.warped.model.Appearance
 
+internal val Meteor = Color(0xFFF35E01)
+internal val MeteorInk = Color(0xFF151B20)
+
 private val Light =
     lightColorScheme(
-        primary = Color(0xFF3849CA),
+        primary = Color(0xFFA83C00),
         onPrimary = Color.White,
-        primaryContainer = Color(0xFFE1E5FF),
-        onPrimaryContainer = Color(0xFF16256F),
-        secondary = Color(0xFF515B7B),
+        primaryContainer = Meteor,
+        onPrimaryContainer = MeteorInk,
+        secondary = Color(0xFF775646),
         onSecondary = Color.White,
-        secondaryContainer = Color(0xFFE6E9FA),
-        onSecondaryContainer = Color(0xFF253156),
-        tertiary = Color(0xFF006B5A),
+        secondaryContainer = Meteor,
+        onSecondaryContainer = MeteorInk,
+        tertiary = Color(0xFF006B53),
         onTertiary = Color.White,
-        tertiaryContainer = Color(0xFFB5F1DF),
-        onTertiaryContainer = Color(0xFF00382F),
-        surface = Color(0xFFF9FAFF),
-        onSurface = Color(0xFF171B2C),
-        onSurfaceVariant = Color(0xFF535C75),
+        tertiaryContainer = Color(0xFFA7F4D7),
+        onTertiaryContainer = Color(0xFF002117),
+        background = Color(0xFFFFFAF8),
+        onBackground = MeteorInk,
+        surface = Color(0xFFFFFAF8),
+        surfaceDim = Color(0xFFE4DBD6),
+        surfaceBright = Color(0xFFFFFAF8),
+        surfaceTint = Meteor,
+        onSurface = MeteorInk,
+        surfaceVariant = Color(0xFFF2E5DD),
+        onSurfaceVariant = Color(0xFF58463D),
         surfaceContainerLowest = Color.White,
-        surfaceContainerLow = Color(0xFFF1F3FC),
-        surfaceContainer = Color(0xFFEBEEF9),
-        surfaceContainerHigh = Color(0xFFE6E9F6),
-        surfaceContainerHighest = Color(0xFFE1E5F2),
-        outline = Color(0xFF727D98),
-        outlineVariant = Color(0xFFCDD3E7),
-        inverseSurface = Color(0xFF262D43),
-        inverseOnSurface = Color(0xFFF2F4FF),
-        inversePrimary = Color(0xFFBEC7FF),
+        surfaceContainerLow = Color(0xFFFFF4EE),
+        surfaceContainer = Color(0xFFF9EDE6),
+        surfaceContainerHigh = Color(0xFFF3E6DE),
+        surfaceContainerHighest = Color(0xFFECDFD7),
+        outline = Color(0xFF806F65),
+        outlineVariant = Color(0xFFDAC6BB),
+        inverseSurface = Color(0xFF293139),
+        inverseOnSurface = Color(0xFFF7F9FA),
+        inversePrimary = Color(0xFFFFAB76),
     )
 
 private val Dark =
     darkColorScheme(
-        primary = Color(0xFFA8B6FF),
-        onPrimary = Color(0xFF112165),
-        primaryContainer = Color(0xFF2D3C79),
-        onPrimaryContainer = Color(0xFFE3E7FF),
-        secondary = Color(0xFFBAC4E1),
-        onSecondary = Color(0xFF232C44),
-        secondaryContainer = Color(0xFF303952),
-        onSecondaryContainer = Color(0xFFE1E7FC),
-        tertiary = Color(0xFF6FE1C0),
-        onTertiary = Color(0xFF073A30),
-        tertiaryContainer = Color(0xFF0C5044),
-        onTertiaryContainer = Color(0xFFB5F1DF),
-        surface = Color(0xFF111521),
-        onSurface = Color(0xFFF0F1FA),
-        onSurfaceVariant = Color(0xFFB4BBD1),
-        surfaceContainerLowest = Color(0xFF0D101A),
-        surfaceContainerLow = Color(0xFF181D2D),
-        surfaceContainer = Color(0xFF1F2434),
-        surfaceContainerHigh = Color(0xFF262C3F),
-        surfaceContainerHighest = Color(0xFF32384C),
-        outline = Color(0xFF8993B0),
-        outlineVariant = Color(0xFF40485E),
-        inverseSurface = Color(0xFFDFE6FF),
-        inverseOnSurface = Color(0xFF111521),
-        inversePrimary = Color(0xFF3849CA),
+        primary = Color(0xFFFFA366),
+        onPrimary = Color(0xFF401600),
+        primaryContainer = Meteor,
+        onPrimaryContainer = MeteorInk,
+        secondary = Color(0xFFE6BCA5),
+        onSecondary = Color(0xFF432A1E),
+        secondaryContainer = Meteor,
+        onSecondaryContainer = MeteorInk,
+        tertiary = Color(0xFF71DFB7),
+        onTertiary = Color(0xFF003827),
+        tertiaryContainer = Color(0xFF005139),
+        onTertiaryContainer = Color(0xFFA7F4D7),
+        background = MeteorInk,
+        onBackground = Color(0xFFF2F4F5),
+        surface = MeteorInk,
+        surfaceDim = Color(0xFF101519),
+        surfaceBright = Color(0xFF363F46),
+        surfaceTint = Meteor,
+        onSurface = Color(0xFFF2F4F5),
+        surfaceVariant = Color(0xFF323A40),
+        onSurfaceVariant = Color(0xFFC0C8CC),
+        surfaceContainerLowest = Color(0xFF101519),
+        surfaceContainerLow = Color(0xFF1A2127),
+        surfaceContainer = Color(0xFF20282E),
+        surfaceContainerHigh = Color(0xFF293137),
+        surfaceContainerHighest = Color(0xFF333C42),
+        outline = Color(0xFF929EA5),
+        outlineVariant = Color(0xFF424C53),
+        inverseSurface = Color(0xFFF3E6DE),
+        inverseOnSurface = MeteorInk,
+        inversePrimary = Color(0xFFA83C00),
     )
 
 private val Inter = FontFamily(Font(R.font.inter))
@@ -105,10 +124,16 @@ private val WarpedType =
 internal fun WarpedTheme(appearance: Appearance, content: @Composable () -> Unit) {
     val dark =
         when (appearance) {
-            Appearance.SYSTEM -> isSystemInDarkTheme()
+            Appearance.SYSTEM,
+            Appearance.ADAPTIVE -> isSystemInDarkTheme()
             Appearance.LIGHT -> false
             Appearance.DARK -> true
         }
+    val colors =
+        if (appearance == Appearance.ADAPTIVE && Build.VERSION.SDK_INT >= 31) {
+            val context = LocalContext.current
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        } else if (dark) Dark else Light
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
@@ -120,7 +145,7 @@ internal fun WarpedTheme(appearance: Appearance, content: @Composable () -> Unit
         }
     }
     MaterialTheme(
-        colorScheme = if (dark) Dark else Light,
+        colorScheme = colors,
         typography = WarpedType,
         content = content,
     )

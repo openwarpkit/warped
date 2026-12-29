@@ -7,21 +7,30 @@ import com.wgtunnel.hevtunnel.TProxyService
 import java.io.File
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import org.openwarpkit.warped.R
 
 internal class TunBridge(private val service: VpnService) : AutoCloseable, TunnelForwarder {
-    private data class Plan(val name: String, val dns: List<String>, val excludedApps: Set<String>)
+    private data class Plan(
+        val name: String,
+        val dns: List<String>,
+        val excludedApps: Set<String>,
+        val includedApps: Set<String>?,
+    )
 
     private var plan: Plan? = null
     private var descriptor: ParcelFileDescriptor? = null
     private var forwarding = false
 
-    fun establish(name: String, dns: List<String>, excludedApps: Set<String>) {
+    fun establish(name: String, dns: List<String>, route: Route) {
         stopForwarding()
-        install(Plan(name, dns.toList(), excludedApps.toSet()), active = false)
+        install(
+            Plan(name, dns.toList(), route.excludedApps.toSet(), route.includedApps?.toSet()),
+            active = false,
+        )
     }
 
     private fun install(next: Plan, active: Boolean) {
-        val (name, dns, excludedApps) = next
+        val (name, dns, excludedApps, includedApps) = next
         val builder =
             service
                 .Builder()
@@ -32,7 +41,6 @@ internal class TunBridge(private val service: VpnService) : AutoCloseable, Tunne
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
                 .setBlocking(false)
-                .addDisallowedApplication(service.packageName)
         if (active) {
             require(dns.isNotEmpty())
             for (address in dns) builder.addDnsServer(address)
@@ -40,12 +48,21 @@ internal class TunBridge(private val service: VpnService) : AutoCloseable, Tunne
             val pending = pendingDns(dns)
             builder.addRoute(pending, 32).addDnsServer(pending)
         }
-        for (app in excludedApps - service.packageName) {
+        val packages =
+            if (includedApps == null) excludedApps + service.packageName
+            else includedApps - service.packageName
+        var installed = 0
+        for (app in packages) {
             try {
-                builder.addDisallowedApplication(app)
+                if (includedApps != null) builder.addAllowedApplication(app)
+                else builder.addDisallowedApplication(app)
+                installed++
             } catch (_: PackageManager.NameNotFoundException) {
                 continue
             }
+        }
+        if (includedApps != null && installed == 0) {
+            throw TunnelFailure(R.string.warped_choose_app)
         }
         val fresh = checkNotNull(builder.establish())
         val old = descriptor

@@ -1,9 +1,11 @@
 package org.openwarpkit.warped.subscription
 
+import android.content.Context
 import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -11,17 +13,21 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.openwarpkit.warped.BuildConfig
 
 class SubscriptionImporter
 internal constructor(
     private val timeoutMillis: Long = 30_000,
+    private val mirrorRandom: Random = Random.Default,
     private val download: suspend (URL) -> String,
 ) {
     constructor() : this(download = { downloadSubscription(it) })
 
+    internal constructor(context: Context) : this(download = subscriptionDownloader(context))
+
     internal fun sourceUrl(input: String): URL? {
         if (input.length > MAX_BYTES) throw SubscriptionException(SubscriptionError.TOO_LARGE)
-        val source = input.trim { it.isWhitespace() || it == '\uFEFF' }
+        val source = input.trimSource()
         if (source.isEmpty()) throw SubscriptionException(SubscriptionError.INVALID_SOURCE)
         return if (source.startsWith("https://", ignoreCase = true) && !source.contains('\n')) {
             subscriptionUrl(source)
@@ -32,7 +38,8 @@ internal constructor(
         withContext(Dispatchers.Default) {
             checkSize(input)
             val url = sourceUrl(input)
-            val servers = parseServers(if (url == null) input else fetch(url))
+            val parsed = if (url == null) parseServers(input) else fetch(url)
+            val servers = if (previous == null) parsed else restoreLegacyIds(parsed, previous)
             val selectedId =
                 if (previous == null) servers.singleOrNull()?.id
                 else previous.selectedId?.takeIf { selected -> servers.any { it.id == selected } }
@@ -46,10 +53,29 @@ internal constructor(
         return importSource(subscriptionUrl(url).toExternalForm(), previous)
     }
 
-    private suspend fun fetch(url: URL): String =
+    private suspend fun fetch(url: URL): List<SubscriptionServer> =
+        withTimeoutOrNull(timeoutMillis) {
+            val candidates = GitHubSubscription.candidates(url, mirrorRandom)
+            for ((index, candidate) in candidates.withIndex()) {
+                currentCoroutineContext().ensureActive()
+                try {
+                    val body =
+                        if (candidates.size == 1) downloadChecked(candidate)
+                        else
+                            withTimeoutOrNull(6_000) { downloadChecked(candidate) }
+                                ?: throw SubscriptionException(SubscriptionError.DOWNLOAD_FAILED)
+                    return@withTimeoutOrNull parseServers(body)
+                } catch (e: SubscriptionException) {
+                    if (e.reason == SubscriptionError.TOO_LARGE || index == candidates.lastIndex)
+                        throw e
+                }
+            }
+            throw SubscriptionException(SubscriptionError.DOWNLOAD_FAILED)
+        } ?: throw SubscriptionException(SubscriptionError.DOWNLOAD_FAILED)
+
+    private suspend fun downloadChecked(url: URL): String =
         try {
-            withTimeoutOrNull(timeoutMillis) { download(url) }
-                ?: throw SubscriptionException(SubscriptionError.DOWNLOAD_FAILED)
+            download(url)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SubscriptionException) {
@@ -72,7 +98,7 @@ internal constructor(
 
     private suspend fun parseServers(text: String): List<SubscriptionServer> {
         checkSize(text)
-        val raw = text.trim { it.isWhitespace() || it == '\uFEFF' }
+        val raw = text.trimSource()
         val decoded =
             if ("://" in raw) raw
             else {
@@ -85,7 +111,7 @@ internal constructor(
         val servers = linkedMapOf<String, SubscriptionServer>()
         for (line in decoded.lineSequence()) {
             currentCoroutineContext().ensureActive()
-            val server = ShareLink.parse(line.trim()) ?: continue
+            val server = ShareLink.parse(line.trimSource()) ?: continue
             servers.putIfAbsent(server.id, server)
             if (servers.size > MAX_SERVERS) throw SubscriptionException(SubscriptionError.TOO_LARGE)
         }
@@ -98,6 +124,8 @@ internal constructor(
             throw SubscriptionException(SubscriptionError.TOO_LARGE)
         }
     }
+
+    private fun String.trimSource(): String = trim { it.isWhitespace() || it == '\uFEFF' }
 }
 
 private const val MAX_BYTES = 2 * 1024 * 1024
@@ -106,6 +134,7 @@ internal const val MAX_LINK_LENGTH = 16 * 1024
 
 internal suspend fun downloadSubscription(
     url: URL,
+    device: (() -> SubscriptionDevice)? = null,
     open: (URL) -> HttpsURLConnection = { it.openConnection() as HttpsURLConnection },
 ): String {
     val context = currentCoroutineContext()
@@ -114,8 +143,11 @@ internal suspend fun downloadSubscription(
         try {
             connection.instanceFollowRedirects = false
             connection.useCaches = false
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 12_000
+            val publicHost = GitHubSubscription.isPublicHost(url.host)
+            connection.connectTimeout = if (publicHost) 5_000 else 10_000
+            connection.readTimeout = if (publicHost) 5_000 else 12_000
+            connection.setRequestProperty("User-Agent", "Warped/${BuildConfig.VERSION_NAME}")
+            if (!publicHost) device?.invoke()?.applyTo(connection)
             connection.setRequestProperty("Accept-Encoding", "identity")
             connection.setRequestProperty("Cache-Control", "no-store")
             if (connection.responseCode != 200) {

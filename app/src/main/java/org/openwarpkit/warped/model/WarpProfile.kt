@@ -55,6 +55,13 @@ enum class Appearance {
     SYSTEM,
     LIGHT,
     DARK,
+    ADAPTIVE,
+}
+
+enum class SplitMode {
+    OFF,
+    INCLUDE,
+    BYPASS,
 }
 
 enum class Carrier {
@@ -125,9 +132,19 @@ data class WarpSettings(
     val defaultId: String? = null,
     val refreshSubscriptions: Boolean = false,
     val theme: Appearance = Appearance.SYSTEM,
+    val includedApps: Set<String> = emptySet(),
+    val splitMode: SplitMode = if (excludedApps.isEmpty()) SplitMode.OFF else SplitMode.BYPASS,
 )
 
 data class AppEntry(val packageName: String, val label: String)
+
+sealed interface ExitLocation {
+    data class Known(val address: String, val country: String?) : ExitLocation {
+        override fun toString() = "ExitLocation.Known"
+    }
+
+    data object Unavailable : ExitLocation
+}
 
 data class ImportedSource(val id: String, val serial: Long)
 
@@ -145,6 +162,7 @@ data class WarpedState(
     val apps: List<AppEntry> = emptyList(),
     val presets: Map<String, ManualSettings> = emptyMap(),
     val lastImported: ImportedSource? = null,
+    val exit: ExitLocation? = null,
 )
 
 interface WarpedActions : WarpCommands {

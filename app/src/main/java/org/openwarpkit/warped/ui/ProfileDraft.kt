@@ -4,6 +4,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.openwarpkit.warped.model.Carrier
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.IpMode
 import org.openwarpkit.warped.model.ManualSettings
@@ -15,6 +16,36 @@ import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.model.normalized
 import org.openwarpkit.warped.model.validationError
 import org.openwarpkit.warped.subscription.Subscription
+
+private val Protocol.outer: Protocol
+    get() =
+        when (this) {
+            Protocol.GOOL,
+            Protocol.MIM -> Protocol.MASQUE_H3
+            Protocol.GOOL_CLASSIC -> Protocol.WIREGUARD
+            else -> this
+        }
+
+private val Protocol.inner: Protocol?
+    get() =
+        when (this) {
+            Protocol.GOOL,
+            Protocol.GOOL_CLASSIC -> Protocol.WIREGUARD
+            Protocol.MIM -> Protocol.MASQUE_H3
+            else -> null
+        }
+
+private class OuterOptions(
+    val ip: IpMode,
+    val noise: Noise,
+    val endpoint: String = "",
+    val handshake: Handshake = Handshake.DIRECT,
+    val carrier: Carrier = Carrier.DIRECT,
+    val region: String = "",
+    val sni: String = "",
+    val verifyCertificate: Boolean = false,
+    val ech: Boolean = false,
+)
 
 internal class ProfileDraft(
     original: WarpProfile?,
@@ -43,7 +74,10 @@ internal class ProfileDraft(
                 initial.nat64.isNotBlank(),
         )
     private var directIp = initial.ip
-    private var previousWireguardNoise = initial.noise.takeIf { initial.protocol.allowsManual }
+    private val outerOptions = mutableMapOf<Protocol, OuterOptions>()
+    private val innerEndpoints = mutableMapOf<Protocol, String>()
+    private val selectedServers = mutableMapOf<String, String>()
+    private var goolNat64 = initial.nat64
 
     val dirty: Boolean
         get() =
@@ -58,16 +92,45 @@ internal class ProfileDraft(
         get() = saving != null || deleting
 
     fun selectProtocol(protocol: Protocol) {
-        if (protocol == profile.protocol) return
-        if (profile.protocol.allowsManual) previousWireguardNoise = profile.noise
-        if (!protocol.supportsHandoff) selectHandshake(Handshake.DIRECT)
-        val noise =
-            when {
-                protocol.allowsManual -> previousWireguardNoise ?: profile.noise
-                profile.noise == Noise.MANUAL -> Noise.OFF
-                else -> profile.noise
-            }
-        profile = profile.copy(protocol = protocol, noise = noise)
+        val previous = profile.protocol
+        if (protocol == previous) return
+        if (profile.handshake == Handshake.DIRECT) directIp = profile.ip
+        outerOptions[previous.outer] =
+            OuterOptions(
+                ip = directIp,
+                noise = profile.noise,
+                endpoint = profile.endpoint,
+                handshake = profile.handshake,
+                carrier = profile.carrier,
+                region = profile.region,
+                sni = profile.sni,
+                verifyCertificate = profile.verifyCertificate,
+                ech = profile.ech,
+            )
+        previous.inner?.let { innerEndpoints[it] = profile.innerEndpoint }
+        if (previous == Protocol.GOOL) goolNat64 = profile.nat64
+        val next =
+            outerOptions[protocol.outer]
+                ?: OuterOptions(
+                    directIp,
+                    profile.noise.takeUnless { it == Noise.MANUAL } ?: Noise.OFF,
+                )
+        directIp = next.ip
+        profile =
+            profile.copy(
+                protocol = protocol,
+                ip = if (next.handshake == Handshake.DIRECT) next.ip else IpMode.IPV4,
+                endpoint = next.endpoint,
+                innerEndpoint = protocol.inner?.let { innerEndpoints[it] }.orEmpty(),
+                noise = next.noise,
+                handshake = next.handshake,
+                carrier = next.carrier,
+                region = next.region,
+                sni = next.sni,
+                verifyCertificate = next.verifyCertificate,
+                ech = next.ech,
+                nat64 = if (protocol == Protocol.GOOL) goolNat64 else "",
+            )
     }
 
     fun selectHandshake(method: Handshake) {
@@ -77,7 +140,13 @@ internal class ProfileDraft(
     }
 
     fun selectSubscription(source: Subscription) {
-        profile = profile.copy(subscriptionId = source.id, serverId = source.selectedId)
+        val old = profile.subscriptionId
+        if (old != null) profile.serverId?.let { selectedServers[old] = it }
+        profile =
+            profile.copy(
+                subscriptionId = source.id,
+                serverId = selectedServers[source.id] ?: source.selectedId,
+            )
     }
 
     fun usePreset(name: String?, manual: ManualSettings) {
@@ -131,7 +200,7 @@ internal class ProfileDraft(
 }
 
 internal val Protocol.multihop: Boolean
-    get() = this == Protocol.GOOL || this == Protocol.GOOL_CLASSIC || this == Protocol.MIM
+    get() = inner != null
 
 internal val Protocol.masque: Boolean
     get() = supportsHandoff || this == Protocol.MASQUE_H2

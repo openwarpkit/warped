@@ -200,6 +200,8 @@ internal fun WarpedSwitch(
         onCheckedChange = onCheckedChange,
         colors =
             SwitchDefaults.colors(
+                checkedTrackColor = colors.primaryContainer,
+                checkedThumbColor = colors.onPrimaryContainer,
                 uncheckedTrackColor = colors.surface,
                 uncheckedThumbColor = colors.outline,
                 uncheckedBorderColor = colors.outline,
@@ -355,6 +357,25 @@ internal fun ProtectEditorWindow() {
         if (!preserve) window.addFlags(secure)
         onDispose { if (!preserve) window.clearFlags(secure) }
     }
+}
+
+@Composable
+internal fun SaveChangesDialog(
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onDiscard: () -> Unit,
+    onSave: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.warped_save_changes)) },
+        dismissButton = {
+            TextButton(onClick = onDiscard) { Text(stringResource(R.string.warped_discard)) }
+        },
+        confirmButton = {
+            TextButton(onClick = onSave, enabled = enabled) { Text(stringResource(R.string.save)) }
+        },
+    )
 }
 
 @Composable

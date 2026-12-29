@@ -16,9 +16,14 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.openwarpkit.warped.BuildConfig
+import org.openwarpkit.warped.control.refreshScheduled
+import org.openwarpkit.warped.model.WarpSettings
 import org.openwarpkit.warped.storage.MemoryVault
 import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.storage.WarpRepository
@@ -64,6 +69,90 @@ class SubscriptionDownloadTest {
         override fun getLocalCertificates(): Array<Certificate>? = null
 
         override fun getServerCertificates(): Array<Certificate> = emptyArray()
+    }
+
+    @Test
+    fun stableDeviceHeaderIsIndependentOfModelVersionAndSubscription() = runBlocking {
+        suspend fun request(id: String, model: String, target: String): Connection {
+            val connection = Connection(node.byteInputStream())
+            downloadSubscription(URI(target).toURL(), { SubscriptionDevice(id, model) }) {
+                connection
+            }
+            return connection
+        }
+        val first = request("00123456789abcde", "Example model", url)
+        val id = checkNotNull(first.getRequestProperty("x-hwid"))
+        assertEquals("548a026cff6d4f98", id)
+        assertTrue(id.matches(Regex("[a-f0-9]{16}")))
+        assertNotEquals("00123456789abcde", id)
+        assertEquals("Warped/" + BuildConfig.VERSION_NAME, first.getRequestProperty("User-Agent"))
+        assertEquals("Android", first.getRequestProperty("x-device-os"))
+        assertEquals("Example model", first.getRequestProperty("x-device-model"))
+        val next = request("123456789ABCDE", "Changed", "https://other.example/link")
+        assertEquals(id, next.getRequestProperty("x-hwid"))
+        val other = request("00123456789abcdf", "Example model", url)
+        assertNotEquals(id, other.getRequestProperty("x-hwid"))
+        for (missing in listOf("", "00000000", "null", "invalid", "1234567890abcdef0")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SubscriptionDevice(missing, "Test")
+            }
+        }
+    }
+
+    @Test
+    fun noIdentifyingHeadersForGithubOrAnyMirror() = runBlocking {
+        val hosts =
+            listOf(
+                "github.com",
+                "www.github.com",
+                "raw.githubusercontent.com",
+                "raw.githubusercontent.com.",
+                "cdn.jsdelivr.net",
+                "gcore.jsdelivr.net",
+                "fastly.jsdelivr.net",
+                "cdn.statically.io",
+                "raw.bgithub.xyz",
+            )
+        for (host in hosts) {
+            val connection = Connection(node.byteInputStream())
+            downloadSubscription(
+                URI("https://$host/a/b/main/list").toURL(),
+                { error("Unexpected device lookup") },
+            ) {
+                connection
+            }
+            for (header in listOf("x-hwid", "x-device-os", "x-device-model")) assertNull(
+                connection.getRequestProperty(header),
+            )
+            assertFalse(connection.instanceFollowRedirects)
+        }
+    }
+
+    @Test
+    fun addAndBothRefreshPathsReuseIdentityWithoutPersistingIt() = runBlocking {
+        val seen = mutableListOf<String>()
+        val vault = MemoryVault(WarpData(settings = WarpSettings(refreshSubscriptions = true)))
+        val importer = SubscriptionImporter { source ->
+            val connection = Connection(node.byteInputStream())
+            val response =
+                downloadSubscription(
+                    source,
+                    { SubscriptionDevice("1234567890abcdef", "Example\r\nPhone") },
+                ) {
+                    connection
+                }
+            seen.add(checkNotNull(connection.getRequestProperty("x-hwid")))
+            assertEquals("ExamplePhone", connection.getRequestProperty("x-device-model"))
+            response
+        }
+        val repo = WarpRepository(vault, importer)
+        val id = repo.add(url)
+        repo.refresh(id)
+        assertFalse(repo.refreshScheduled(0))
+        assertEquals(3, seen.size)
+        assertEquals(1, seen.distinct().size)
+        val saved = kotlinx.serialization.json.Json.encodeToString(repo.read())
+        assertFalse(saved.contains(seen.first()))
     }
 
     private fun importer(connection: Connection) = SubscriptionImporter { url ->

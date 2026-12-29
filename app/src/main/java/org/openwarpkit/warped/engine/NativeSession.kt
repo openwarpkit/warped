@@ -29,6 +29,7 @@ internal object NativeBinding {
 
 internal fun EngineRequest.payload(): ByteArray = buildJsonObject {
     put("arguments", JsonArray(coreArguments().map { JsonPrimitive(it) }))
+    if (udpHandoff) put("udp_handoff", true)
     manual?.let { noise ->
         putJsonObject("manual") {
             put("jc", noise.jc)
@@ -79,6 +80,13 @@ internal fun decodeSnapshot(values: LongArray): EngineSnapshot {
     )
 }
 
+internal fun nativeSnapshot(handle: Long, poll: () -> LongArray): EngineSnapshot =
+    when {
+        handle > 0 -> decodeSnapshot(poll())
+        handle == -1L -> failure("CORE_BUSY")
+        else -> failure(nativeError(-handle))
+    }
+
 internal class NativeSession(request: EngineRequest) : EngineSession {
     private val handle =
         request.payload().let {
@@ -89,12 +97,7 @@ internal class NativeSession(request: EngineRequest) : EngineSession {
             }
         }
 
-    override fun poll(): EngineSnapshot =
-        when {
-            handle > 0 -> decodeSnapshot(NativeBinding.poll(handle))
-            handle == -1L -> failure("CORE_BUSY")
-            else -> failure(nativeError(-handle))
-        }
+    override fun poll(): EngineSnapshot = nativeSnapshot(handle) { NativeBinding.poll(handle) }
 
     override fun stop() {
         if (handle > 0) NativeBinding.stop(handle)

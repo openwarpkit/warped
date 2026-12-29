@@ -115,6 +115,7 @@ android {
         }
     }
     buildFeatures {
+        aidl = true
         compose = true
         buildConfig = true
     }
@@ -136,6 +137,7 @@ tasks
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs)
     implementation(libs.wgtunnel.hevtunnel)
+    implementation(libs.androidsvg)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.appcompat)

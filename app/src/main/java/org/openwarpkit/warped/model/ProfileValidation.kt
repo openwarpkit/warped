@@ -8,6 +8,9 @@ import java.util.UUID
 enum class ProfileError {
     NAME,
     ENDPOINT,
+    SAME_ENDPOINT,
+    NAT64,
+    NAT64_IPV6,
     DNS,
     HANDSHAKE,
     PROXY,
@@ -35,6 +38,13 @@ fun WarpProfile.validationError(): ProfileError? {
             (protocol !in multiHop || !validEndpoint(innerEndpoint.trim(), IpMode.DUAL))
     )
         return ProfileError.ENDPOINT
+    if (
+        (protocol == Protocol.MIM || protocol == Protocol.GOOL_CLASSIC) &&
+            endpoint.isNotBlank() &&
+            innerEndpoint.isNotBlank() &&
+            endpointAddress(endpoint) == endpointAddress(innerEndpoint)
+    )
+        return ProfileError.SAME_ENDPOINT
     if (carrier != Carrier.DIRECT && protocol != Protocol.MASQUE_H2) return ProfileError.ADVANCED
     if (
         team.isBlank() != accessToken.isBlank() ||
@@ -46,8 +56,13 @@ fun WarpProfile.validationError(): ProfileError? {
     if (sni.isNotBlank() && (sni.length > 253 || !sni.split('.').all(label::matches))) {
         return ProfileError.ADVANCED
     }
-    if (nat64.isNotBlank() && (protocol != Protocol.GOOL || !validNat64(nat64))) {
-        return ProfileError.ADVANCED
+    if (nat64.isNotBlank()) {
+        val setting = nat64.trim()
+        if (protocol != Protocol.GOOL) return ProfileError.ADVANCED
+        if (!validNat64(setting)) return ProfileError.NAT64
+        if (innerEndpoint.trim().startsWith('[') && setting.lowercase() !in nat64Modes) {
+            return ProfileError.NAT64_IPV6
+        }
     }
     if (dns.isNotBlank()) {
         val addresses = dns.split(',').map(String::trim)
@@ -57,15 +72,19 @@ fun WarpProfile.validationError(): ProfileError? {
     if (handshake != Handshake.DIRECT && (!protocol.supportsHandoff || ip != IpMode.IPV4)) {
         return ProfileError.HANDSHAKE
     }
+    if (
+        (handshake == Handshake.PSIPHON || carrier == Carrier.PSIPHON && region.isNotBlank()) &&
+            !region.trim().matches(countryCode)
+    )
+        return ProfileError.REGION
     when (handshake) {
         Handshake.PROXY -> if (!validProxy(proxyUrl.trim())) return ProfileError.PROXY
-        Handshake.PSIPHON ->
-            if (!region.trim().matches(Regex("[a-zA-Z]{2}"))) return ProfileError.REGION
         Handshake.SUBSCRIPTION ->
             if (subscriptionId.isNullOrBlank() || serverId.isNullOrBlank()) {
                 return ProfileError.SERVER
             }
-        Handshake.DIRECT -> Unit
+        Handshake.DIRECT,
+        Handshake.PSIPHON -> Unit
     }
     if (noise == Noise.MANUAL) {
         if (!protocol.allowsManual) return ProfileError.NOISE
@@ -75,13 +94,24 @@ fun WarpProfile.validationError(): ProfileError? {
     return null
 }
 
+internal fun WarpProfile.checkedProfile(): WarpProfile {
+    require(validationError() == null)
+    return normalized()
+}
+
 fun WarpProfile.normalized(): WarpProfile =
     copy(
         name = name.trim(),
         group = group.trim(),
         endpoint = endpoint.trim(),
         dns = dns.split(',').joinToString(",") { it.trim() },
-        region = if (handshake == Handshake.PSIPHON) region.trim().uppercase() else "",
+        region =
+            if (
+                handshake == Handshake.PSIPHON ||
+                    (protocol == Protocol.MASQUE_H2 && carrier == Carrier.PSIPHON)
+            )
+                region.trim().uppercase()
+            else "",
         proxyUrl = if (handshake == Handshake.PROXY) proxyUrl.trim() else "",
         subscriptionId = subscriptionId.takeIf { handshake == Handshake.SUBSCRIPTION },
         serverId = serverId.takeIf { handshake == Handshake.SUBSCRIPTION },
@@ -93,19 +123,30 @@ fun WarpProfile.normalized(): WarpProfile =
         ech = protocol in masque && ech,
         verifyCertificate = protocol in masque && verifyCertificate,
         carrier = if (protocol == Protocol.MASQUE_H2) carrier else Carrier.DIRECT,
+        manual = if (protocol.allowsManual) manual else ManualSettings(),
     )
 
 private val multiHop = setOf(Protocol.MIM, Protocol.GOOL, Protocol.GOOL_CLASSIC)
 private val masque = setOf(Protocol.MIM, Protocol.GOOL, Protocol.MASQUE_H2, Protocol.MASQUE_H3)
 private val label = Regex("[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?")
+private val nat64Modes = setOf("auto", "off")
+private val nat64Countries = setOf("NL", "GB", "FI", "US")
+private val countryCode = Regex("[a-zA-Z]{2}")
+
+private fun endpointAddress(endpoint: String): InetAddress =
+    InetAddress.getByName(endpoint.trim().substringBeforeLast(':').removeSurrounding("[", "]"))
 
 private fun validNat64(value: String): Boolean {
-    if (value.lowercase() in setOf("auto", "off")) return true
+    if (value.lowercase() in nat64Modes) return true
     if (value.length > 256) return false
     return value.split(',').all {
         val part = it.trim()
-        val bare = part.removeSuffix("/96")
-        part.matches(Regex("[a-zA-Z]{2}")) || ':' in bare && bare.isIpLiteral()
+        if (part.matches(countryCode)) {
+            return@all part.uppercase() in nat64Countries
+        }
+        if (part.substringAfter('/', "96").trim() != "96") return@all false
+        val address = part.substringBefore('/').trim().removeSurrounding("[", "]")
+        ':' in address && address.isIpLiteral()
     }
 }
 
@@ -142,7 +183,7 @@ private fun validEndpoint(value: String, ip: IpMode): Boolean {
     }
 }
 
-private fun String.isIpLiteral(): Boolean {
+internal fun String.isIpLiteral(): Boolean {
     if (length !in 2..45) return false
     if (':' in this) {
         if (!all { it in "0123456789abcdefABCDEF:." }) return false

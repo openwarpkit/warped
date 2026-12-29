@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="warped_adaptive">Адаптивная</string>
     <string name="clear">Очистить</string>
     <string name="no_tunnels_match">Туннели не найдены</string>
     <string name="not_set">Не задано</string>
@@ -31,8 +32,22 @@
     <string name="warped_invalid_sizes">Jmin не может быть больше Jmax.</string>
     <string name="warped_no_servers">Серверов пока нет</string>
     <string name="warped_subscription_failed">Не удалось обновить подписку. Проверьте ссылку и повторите попытку.</string>
-    <string name="warped_discard_changes">Отменить изменения?</string>
-    <string name="warped_discard">Отменить изменения</string>
+    <string name="warped_discard">Отменить</string>
+    <string name="warped_save_changes">Сохранить изменения?</string>
+    <string name="warped_split_off">Выкл</string>
+    <string name="warped_split_on">Вкл</string>
+    <string name="warped_split_bypass">Обход</string>
+    <string name="warped_only_selected">Только выбранные приложения используют туннель.</string>
+    <string name="warped_bypass_selected">Выбранные приложения обходят туннель.</string>
+    <string name="warped_choose_app">Выберите хотя бы одно приложение.</string>
+    <string name="warped_test_servers">Проверить серверы</string>
+    <string name="warped_test_server">Проверить сервер</string>
+    <string name="warped_stop_testing">Остановить проверку</string>
+    <string name="warped_testing">Проверка…</string>
+    <string name="warped_no_response">Нет ответа</string>
+    <string name="warped_delay">%d мс</string>
+    <string name="warped_ip_failed">Не удалось определить IP-адрес.</string>
+    <string name="warped_handshake_failed">Не удалось завершить рукопожатие WARP через выбранный сервер. Проверьте сервер или выберите другой.</string>
     <string name="warped_add_subscription_failed">Не удалось добавить подписку. Проверьте ссылку и повторите попытку.</string>
     <string name="warped_select_server">Выберите сервер для рукопожатия.</string>
     <string name="warped_load_failed">Не удалось загрузить профили.</string>
@@ -40,7 +55,7 @@
     <string name="warped_ip_mode">Версия IP</string>
     <string name="warped_refresh_automatically">Обновлять подписки автоматически</string>
     <string name="warped_ip_hint">Укажите IP-адрес и порт или оставьте поле пустым для автоматического поиска.</string>
-    <string name="warped_kill_switch_hint">Пока служба VPN работает, при обрыве туннеля доступ к сети сохраняют только приложения из списка исключений.</string>
+    <string name="warped_kill_switch_hint">Пока служба VPN работает, при обрыве туннеля доступ к сети теряют только приложения, которые используют туннель.</string>
     <string name="warped_carrier">Через какой сервис подключаться к WARP</string>
     <string name="warped_verify_certificate">Проверять сертификат</string>
     <string name="warped_outer_server">Внешний сервер</string>
@@ -57,4 +72,10 @@
     <string name="warped_save_preset">Сохранить шаблон</string>
     <string name="warped_delete_preset">Удалить шаблон</string>
     <string name="warped_preset_name">Имя шаблона</string>
+    <string name="warped_distinct_servers">Укажите разные IP-адреса для внешнего и внутреннего серверов.</string>
+    <string name="warped_invalid_nat64">Введите auto или off. Можно также указать через запятую коды стран (NL, GB, FI, US) или префиксы IPv6 /96.</string>
+    <string name="warped_nat64_ipv6">Если у внутреннего сервера адрес IPv6, укажите auto или off.</string>
+    <string name="warped_psiphon_failed">Не удалось подключиться к WARP через Psiphon. Попробуйте другой код страны или оставьте поле пустым.</string>
+    <string name="warped_tor_failed">Не удалось подключиться к WARP через Tor. Повторите попытку позже.</string>
+    <string name="warped_unsupported_server">Параметры этого сервера не поддерживаются. Выберите другой сервер.</string>
 </resources>

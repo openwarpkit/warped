@@ -75,6 +75,58 @@ class XrayHandshakeHelperTest {
     }
 
     @Test
+    fun udpHelperOnlyForwardsMasqueDatagramsAndRemainsPasswordProtected() = runBlocking {
+        val engine = Engine()
+        val helper = XrayHandshakeHelper(true, engine::invoke)
+        try {
+            val endpoint = URI(helper.start(server))
+            val config = checkNotNull(engine.config)
+            val inbound = config.getValue("inbounds").jsonArray.single().jsonObject
+            val settings = inbound.getValue("settings").jsonObject
+            assertEquals("127.0.0.1", inbound.getValue("listen").jsonPrimitive.content)
+            assertEquals("127.0.0.1", settings.getValue("ip").jsonPrimitive.content)
+            assertTrue(settings.getValue("udp").jsonPrimitive.boolean)
+            assertEquals("password", settings.getValue("auth").jsonPrimitive.content)
+            assertTrue(endpoint.userInfo.contains(':'))
+            val rules = config.getValue("routing").jsonObject.getValue("rules").jsonArray
+            val allowed = rules.first().jsonObject
+            assertEquals("udp", allowed.getValue("network").jsonPrimitive.content)
+            assertEquals("warp", allowed.getValue("outboundTag").jsonPrimitive.content)
+            assertTrue(allowed.getValue("ip").jsonArray.isNotEmpty())
+            assertFalse(
+                allowed.getValue("ip").jsonArray.any { it.jsonPrimitive.content.endsWith("/0") },
+            )
+            assertEquals(
+                setOf(443, 500, 1701, 4500, 4443, 8443, 8095),
+                allowed
+                    .getValue("port")
+                    .jsonPrimitive
+                    .content
+                    .split(',')
+                    .map(String::toInt)
+                    .toSet(),
+            )
+            val blocked = rules.last().jsonObject
+            assertEquals("udp", blocked.getValue("network").jsonPrimitive.content)
+            assertEquals("blocked", blocked.getValue("outboundTag").jsonPrimitive.content)
+            assertEquals(
+                "blackhole",
+                config
+                    .getValue("outbounds")
+                    .jsonArray
+                    .last()
+                    .jsonObject
+                    .getValue("protocol")
+                    .jsonPrimitive
+                    .content,
+            )
+        } finally {
+            helper.stop()
+        }
+        assertFalse(engine.running)
+    }
+
+    @Test
     fun onlyChosenServerWithAuthenticatedLocalTcpIsStarted() = runBlocking {
         val engine = Engine()
         val helper = XrayHandshakeHelper(engine::invoke)

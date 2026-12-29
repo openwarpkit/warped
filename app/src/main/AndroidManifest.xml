@@ -19,7 +19,8 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:banner="@drawable/warped_banner"
-        android:icon="@mipmap/warped_launcher"
+        android:icon="@mipmap/ic_warped"
+        android:roundIcon="@mipmap/ic_warped"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:enableOnBackInvokedCallback="true"
@@ -53,6 +54,11 @@
             </intent-filter>
             <meta-data android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON" android:value="true" />
         </service>
+
+        <service
+            android:name="org.openwarpkit.warped.engine.TorCoreService"
+            android:exported="false"
+            android:process=":tor" />
 
         <service
             android:name="org.openwarpkit.warped.control.WarpTile"

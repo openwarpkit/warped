@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="warped_adaptive">Adaptive</string>
     <string name="warped_subscriptions">Subscriptions</string>
     <string name="warped_add_subscription">Add subscription</string>
     <string name="warped_source">Subscription URL or server link</string>
@@ -19,8 +20,22 @@
     <string name="warped_invalid_sizes">Jmin must not exceed Jmax.</string>
     <string name="warped_no_servers">No servers yet</string>
     <string name="warped_subscription_failed">Couldn’t update the subscription. Check the link and try again.</string>
-    <string name="warped_discard_changes">Discard changes?</string>
     <string name="warped_discard">Discard</string>
+    <string name="warped_save_changes">Save changes?</string>
+    <string name="warped_split_off">Off</string>
+    <string name="warped_split_on">On</string>
+    <string name="warped_split_bypass">Bypass</string>
+    <string name="warped_only_selected">Only selected apps use the tunnel.</string>
+    <string name="warped_bypass_selected">Selected apps bypass the tunnel.</string>
+    <string name="warped_choose_app">Select at least one app.</string>
+    <string name="warped_test_servers">Test servers</string>
+    <string name="warped_test_server">Test server</string>
+    <string name="warped_stop_testing">Stop testing</string>
+    <string name="warped_testing">Testing…</string>
+    <string name="warped_no_response">No response</string>
+    <string name="warped_delay">%d ms</string>
+    <string name="warped_ip_failed">Couldn’t determine the IP address.</string>
+    <string name="warped_handshake_failed">Couldn’t complete the WARP handshake through the selected server. Test the server or choose another one.</string>
     <string name="warped_add_subscription_failed">Couldn’t add the subscription. Check the link and try again.</string>
     <string name="warped_select_server">Select a server for the handshake.</string>
     <string name="warped_load_failed">Couldn’t load profiles.</string>
@@ -28,7 +43,7 @@
     <string name="warped_ip_mode">IP version</string>
     <string name="warped_refresh_automatically">Refresh subscriptions automatically</string>
     <string name="warped_ip_hint">Enter an IP address and port, or leave this empty for automatic search.</string>
-    <string name="warped_kill_switch_hint">While the VPN service is running, only excluded apps keep network access if the tunnel drops.</string>
+    <string name="warped_kill_switch_hint">While the VPN service is running, only apps that use the tunnel lose network access if it drops.</string>
     <string name="warped_carrier">Connect to WARP through</string>
     <string name="warped_verify_certificate">Verify certificate</string>
     <string name="warped_outer_server">Outer server</string>
@@ -45,4 +60,10 @@
     <string name="warped_save_preset">Save preset</string>
     <string name="warped_delete_preset">Delete preset</string>
     <string name="warped_preset_name">Preset name</string>
+    <string name="warped_distinct_servers">Use different IP addresses for the outer and inner servers.</string>
+    <string name="warped_invalid_nat64">Enter auto or off. You can also enter a comma-separated list of country codes (NL, GB, FI, US) or IPv6 /96 prefixes.</string>
+    <string name="warped_nat64_ipv6">If the inner server has an IPv6 address, enter auto or off.</string>
+    <string name="warped_psiphon_failed">Couldn’t connect to WARP through Psiphon. Try a different country code or leave the field blank.</string>
+    <string name="warped_tor_failed">Couldn’t connect to WARP through Tor. Try again later.</string>
+    <string name="warped_unsupported_server">This server’s settings aren’t supported. Select a different server.</string>
 </resources>

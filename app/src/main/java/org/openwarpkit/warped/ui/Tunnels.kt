@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -61,6 +62,9 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.openwarpkit.warped.R
+import org.openwarpkit.warped.model.Carrier
+import org.openwarpkit.warped.model.ExitLocation
+import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
@@ -131,11 +135,16 @@ internal fun ColumnScope.Tunnels(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             EmptyStateHeader(
-                icon = painterResource(R.drawable.warped_notification),
+                icon = painterResource(R.drawable.ic_warped_foreground),
+                branded = true,
                 title = stringResource(R.string.no_tunnels_yet),
             )
             Spacer(Modifier.height(24.dp))
-            Button(onClick = onAdd, enabled = !state.busy) {
+            Button(
+                onClick = onAdd,
+                enabled = !state.busy,
+                colors = ButtonDefaults.filledTonalButtonColors(),
+            ) {
                 Icon(Icons.Outlined.Add, null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(stringResource(R.string.add_tunnel))
@@ -191,6 +200,8 @@ internal fun ColumnScope.Tunnels(
                             isDefault = profile.id == state.settings.defaultId,
                             downloaded = state.downloaded,
                             uploaded = state.uploaded,
+                            exit = state.exit,
+                            handshake = profile.handshakeLabel(state),
                             onEdit = { onEdit(profile) },
                             onToggle = { connect ->
                                 if (connect) actions.connect(profile.id) else actions.disconnect()
@@ -228,12 +239,40 @@ private fun FolderRow(
 }
 
 @Composable
+private fun WarpProfile.handshakeLabel(state: WarpedState): String? {
+    if (protocol == Protocol.MASQUE_H2) {
+        return when (carrier) {
+            Carrier.DIRECT -> null
+            Carrier.PSIPHON -> "Psiphon"
+            Carrier.TOR -> "Tor"
+        }
+    }
+    if (!protocol.supportsHandoff) return null
+    val method =
+        when (handshake) {
+            Handshake.DIRECT -> stringResource(R.string.warped_direct)
+            Handshake.PSIPHON ->
+                listOf("Psiphon", region).filter(String::isNotBlank).joinToString(" · ")
+            Handshake.PROXY -> stringResource(R.string.proxy)
+            Handshake.SUBSCRIPTION ->
+                state.subscriptions
+                    .firstOrNull { it.id == subscriptionId }
+                    ?.servers
+                    ?.firstOrNull { it.id == serverId }
+                    ?.publicName() ?: stringResource(R.string.warped_subscriptions)
+        }
+    return stringResource(R.string.warped_handshake) + " · " + method
+}
+
+@Composable
 private fun TunnelRow(
     profile: WarpProfile,
     control: TunnelControl,
     isDefault: Boolean,
     downloaded: Long,
     uploaded: Long,
+    exit: ExitLocation?,
+    handshake: String?,
     onEdit: () -> Unit,
     onToggle: (Boolean) -> Unit,
 ) {
@@ -308,7 +347,7 @@ private fun TunnelRow(
                         Icon(
                             Icons.Filled.Star,
                             contentDescription = stringResource(R.string.primary_tunnel),
-                            tint = colors.primary,
+                            tint = colors.surfaceTint,
                             modifier = Modifier.size(16.dp),
                         )
                     }
@@ -318,6 +357,15 @@ private fun TunnelRow(
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
+                if (handshake != null) {
+                    Text(
+                        text = handshake,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 if (phase != Phase.IDLE || control.issue != null) {
                     Text(
                         text = status,
@@ -327,6 +375,7 @@ private fun TunnelRow(
                 }
                 if (phase == Phase.CONNECTED) {
                     val context = LocalContext.current
+                    ExitDetails(exit)
                     Text(
                         stringResource(
                             R.string.notification_transfer_format,

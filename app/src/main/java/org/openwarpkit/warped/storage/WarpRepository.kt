@@ -1,5 +1,6 @@
 package org.openwarpkit.warped.storage
 
+import android.content.Context
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -20,6 +21,10 @@ internal constructor(
     private val importer: SubscriptionImporter = SubscriptionImporter(),
 ) {
     constructor(directory: File) : this(ProfileVault(directory))
+
+    constructor(
+        context: Context,
+    ) : this(ProfileVault(context.noBackupFilesDir), SubscriptionImporter(context))
 
     private val mutex = Mutex()
     private val imports = ConcurrentHashMap<String, CompletableDeferred<Result<String>>>()
