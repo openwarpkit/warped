@@ -90,6 +90,15 @@ jobs:
           ref: ${{ needs.source.outputs.core }}
           path: build/warped-core
           persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          log-accepted-android-sdk-licenses: false
       - name: Install native toolchain
         if: steps.native.outputs.cache-hit != 'true'
         run: |
@@ -144,6 +153,9 @@ jobs:
           distribution: temurin
           java-version: 21
           cache: gradle
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          log-accepted-android-sdk-licenses: false
       - name: Install Android SDK
         run: sdkmanager --channel=3 "platforms;android-37.1" "build-tools;$BUILD_TOOLS"
       - name: Check native inputs
@@ -191,6 +203,9 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd
+        with:
+          log-accepted-android-sdk-licenses: false
       - name: Install signing tools
         run: sdkmanager --channel=3 "build-tools;$BUILD_TOOLS"
       - name: Sign and verify Warped
