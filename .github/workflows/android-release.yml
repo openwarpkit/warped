@@ -78,7 +78,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: native
         with:
-          key: native-v1-${{ runner.os }}-${{ env.ABI }}-${{ env.RUST }}-${{ env.NDK }}-${{ needs.source.outputs.core }}-${{ hashFiles('native/*.py', 'native/*.cmake') }}
+          key: native-v2-${{ runner.os }}-${{ env.ABI }}-${{ env.RUST }}-${{ env.NDK }}-${{ needs.source.outputs.core }}-${{ hashFiles('native/*.py', 'native/*.cmake') }}
           path: |
             native/build/jniLibs
             native/build/receipts
@@ -105,11 +105,13 @@ jobs:
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends libclang-dev ninja-build
           sdkmanager --install "ndk;$NDK"
-          rustup toolchain install "$RUST" --profile minimal --target "$TARGET"
+          rustup toolchain install "$RUST" --profile minimal --component rustfmt --target "$TARGET"
+          rustup run "$RUST" rustfmt --version
       - name: Build Android core and transports
         if: steps.native.outputs.cache-hit != 'true'
         run: |
           export RUSTUP_TOOLCHAIN="$RUST" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK"
+          export RUSTFMT="$(rustup which rustfmt)"
           python3 -B native/prepare.py --source build/warped-core --abi "$ABI"
           if [[ "$ABI" != armeabi-v7a ]]; then
             python3 -B native/helpers.py --abi "$ABI"
