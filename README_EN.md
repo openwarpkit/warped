@@ -19,20 +19,20 @@
 
 ## Screenshots
 
-| Tunnels | Server selection |
+| Tunnels | Tunnel editor |
 | :---: | :---: |
-| <a href="docs/screenshots/en/dark/tunnels.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/tunnels.png"><img src="docs/screenshots/en/light/tunnels.png" width="224" alt="Tunnels"></picture></a><br><sub><a href="docs/screenshots/en/light/tunnels.png">Light</a> · <a href="docs/screenshots/en/dark/tunnels.png">Dark</a></sub> | <a href="docs/screenshots/en/dark/servers.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/servers.png"><img src="docs/screenshots/en/light/servers.png" width="224" alt="Server selection"></picture></a><br><sub><a href="docs/screenshots/en/light/servers.png">Light</a> · <a href="docs/screenshots/en/dark/servers.png">Dark</a></sub> |
+| <a href="docs/screenshots/en/dark/tunnels.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/tunnels.png"><img src="docs/screenshots/en/light/tunnels.png" width="224" alt="Tunnels"></picture></a><br><sub><a href="docs/screenshots/en/light/tunnels.png">Light</a> · <a href="docs/screenshots/en/dark/tunnels.png">Dark</a></sub> | <a href="docs/screenshots/en/dark/editor.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/editor.png"><img src="docs/screenshots/en/light/editor.png" width="224" alt="Tunnel editor"></picture></a><br><sub><a href="docs/screenshots/en/light/editor.png">Light</a> · <a href="docs/screenshots/en/dark/editor.png">Dark</a></sub> |
 
 <details>
 <summary>More screenshots</summary>
 
-| Tunnel editor | Subscriptions |
-| :---: | :---: |
-| <a href="docs/screenshots/en/dark/editor.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/editor.png"><img src="docs/screenshots/en/light/editor.png" width="200" alt="Tunnel editor"></picture></a><br><sub><a href="docs/screenshots/en/light/editor.png">Light</a> · <a href="docs/screenshots/en/dark/editor.png">Dark</a></sub> | <a href="docs/screenshots/en/dark/subscriptions.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/subscriptions.png"><img src="docs/screenshots/en/light/subscriptions.png" width="200" alt="Subscriptions"></picture></a><br><sub><a href="docs/screenshots/en/light/subscriptions.png">Light</a> · <a href="docs/screenshots/en/dark/subscriptions.png">Dark</a></sub> |
+| Subscriptions | Select server | Server selection |
+| :---: | :---: | :---: |
+| <a href="docs/screenshots/en/dark/subscriptions.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/subscriptions.png"><img src="docs/screenshots/en/light/subscriptions.png" width="200" alt="Subscriptions"></picture></a><br><sub><a href="docs/screenshots/en/light/subscriptions.png">Light</a> · <a href="docs/screenshots/en/dark/subscriptions.png">Dark</a></sub> | <a href="docs/screenshots/en/dark/providers.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/providers.png"><img src="docs/screenshots/en/light/providers.png" width="200" alt="Select server"></picture></a><br><sub><a href="docs/screenshots/en/light/providers.png">Light</a> · <a href="docs/screenshots/en/dark/providers.png">Dark</a></sub> | <a href="docs/screenshots/en/dark/servers.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/servers.png"><img src="docs/screenshots/en/light/servers.png" width="200" alt="Server selection"></picture></a><br><sub><a href="docs/screenshots/en/light/servers.png">Light</a> · <a href="docs/screenshots/en/dark/servers.png">Dark</a></sub> |
 
-| Split tunneling | Settings |
-| :---: | :---: |
-| <a href="docs/screenshots/en/dark/split.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/split.png"><img src="docs/screenshots/en/light/split.png" width="200" alt="Split tunneling"></picture></a><br><sub><a href="docs/screenshots/en/light/split.png">Light</a> · <a href="docs/screenshots/en/dark/split.png">Dark</a></sub> | <a href="docs/screenshots/en/dark/settings.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/settings.png"><img src="docs/screenshots/en/light/settings.png" width="200" alt="Settings"></picture></a><br><sub><a href="docs/screenshots/en/light/settings.png">Light</a> · <a href="docs/screenshots/en/dark/settings.png">Dark</a></sub> |
+| Split tunneling | Settings | Connection log |
+| :---: | :---: | :---: |
+| <a href="docs/screenshots/en/dark/split.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/split.png"><img src="docs/screenshots/en/light/split.png" width="200" alt="Split tunneling"></picture></a><br><sub><a href="docs/screenshots/en/light/split.png">Light</a> · <a href="docs/screenshots/en/dark/split.png">Dark</a></sub> | <a href="docs/screenshots/en/dark/settings.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/settings.png"><img src="docs/screenshots/en/light/settings.png" width="200" alt="Settings"></picture></a><br><sub><a href="docs/screenshots/en/light/settings.png">Light</a> · <a href="docs/screenshots/en/dark/settings.png">Dark</a></sub> | <a href="docs/screenshots/en/dark/log.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/log.png"><img src="docs/screenshots/en/light/log.png" width="200" alt="Connection log"></picture></a><br><sub><a href="docs/screenshots/en/light/log.png">Light</a> · <a href="docs/screenshots/en/dark/log.png">Dark</a></sub> |
 
 </details>
 
@@ -42,45 +42,52 @@ _The screenshots use sample data._
 
 ### Connecting to WARP
 
-- WireGuard, MASQUE HTTP/3 and MASQUE HTTP/2. With HTTP/2, you can route the connection through Psiphon or Tor.
-- Gool, Gool Classic and MiM double tunnels. You can set the outer and inner servers separately. Gool also supports NAT64.
+- Choose MASQUE or AmneziaWG when creating a tunnel. MASQUE supports HTTP/2 and HTTP/3. If you turn off obfuscation in an AmneziaWG profile, the tunnel list shows WireGuard.
 - Five endpoint search modes, from turbo to ironclad. If you already know the endpoint, enter its IP address and port.
-- IPv4, IPv6, dual stack and custom DNS servers. MASQUE supports SNI, ECH and certificate verification. You can also use Cloudflare Zero Trust.
+- Choose a DNS preset or enter your own IP addresses or DNS over HTTPS URL.
+- SNI is now under Network. We removed the Advanced section. You can take screenshots of ordinary tunnel settings.
 
 ### Handshakes and subscriptions
 
 - For the MASQUE HTTP/3 handshake over IPv4, choose Psiphon with a country code, a SOCKS5 or HTTP proxy, or a server from a subscription. After the handshake, traffic goes through WARP.
+- Subscriptions and Psiphon now share one tab. For the handshake, tap Select server, then choose a provider and a server. Direct connections no longer show a handshake row.
 - Built-in Xray supports VLESS, VMess, Trojan, Shadowsocks and Hysteria 2 links. Add a single server or a subscription, search by name and test latency for one server or the entire list.
 - Warped can refresh subscriptions automatically and send your HWID to the provider. If a public GitHub list is unavailable, Warped tries mirrors, with up to five attempts including the original URL.
 
 ### Obfuscation and routing
 
-- WireGuard and Gool Classic offer presets and manual controls for Jc, Jmin, Jmax and I1–I5. You can save your settings as a preset.
+- AmneziaWG offers presets and manual controls for Jc, Jmin, Jmax and I1–I5. You can save your settings as a preset.
+- An entry tunnel set on a profile stays active until you disconnect. An entry tunnel set on a subscription disconnects after the handshake.
 - Split tunneling has three modes. Route all apps through WARP, include only selected apps or exclude them.
 - If the tunnel drops, you can block traffic for apps that use the VPN. On Wi-Fi, Warped automatically tries to reconnect.
 - The tunnel list shows the handshake server, IP address, country flag and data usage.
+- Settings now includes a log of the last 100 connection events. You can copy or clear it. It excludes keys, IP addresses and subscription URLs.
 
 ## Installation
 
 Download an APK from the [latest release](https://github.com/openwarpkit/warped/releases/latest). If you’re unsure which architecture your device uses, choose `universal`.
 
-| File · [v0.1](https://github.com/openwarpkit/warped/releases/tag/v0.1) | Devices |
+| File · [v0.2](https://github.com/openwarpkit/warped/releases/tag/v0.2) | Devices |
 | --- | --- |
-| [`universal`](https://github.com/openwarpkit/warped/releases/download/v0.1/warped_0.1_universal.apk) | All supported devices |
-| [`arm64-v8a`](https://github.com/openwarpkit/warped/releases/download/v0.1/warped_0.1_arm64-v8a.apk) | Most recent phones and tablets |
-| [`armeabi-v7a`](https://github.com/openwarpkit/warped/releases/download/v0.1/warped_0.1_armeabi-v7a.apk) | 32-bit ARM devices |
-| [`x86_64`](https://github.com/openwarpkit/warped/releases/download/v0.1/warped_0.1_x86_64.apk) | x86_64 devices and emulators |
+| [`universal`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_universal.apk) | All supported devices |
+| [`arm64-v8a`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_arm64-v8a.apk) | Most recent phones and tablets |
+| [`armeabi-v7a`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_armeabi-v7a.apk) | 32-bit ARM devices |
+| [`x86_64`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_x86_64.apk) | x86_64 devices and emulators |
 
-[SHA256SUMS](https://github.com/openwarpkit/warped/releases/download/v0.1/SHA256SUMS) · [THIRD_PARTY_NOTICES.md](https://github.com/openwarpkit/warped/releases/download/v0.1/THIRD_PARTY_NOTICES.md)
+[SHA256SUMS](https://github.com/openwarpkit/warped/releases/download/v0.2/SHA256SUMS) · [THIRD_PARTY_NOTICES.md](https://github.com/openwarpkit/warped/releases/download/v0.2/THIRD_PARTY_NOTICES.md)
 
 - Minimum version · Android 10 (API 29)
 - Target version · Android 17 (API 37)
 
 ## First connection
 
-1. Open Tunnels, tap + and enter a name.
-2. Choose a protocol and save the tunnel.
+1. Open Tunnels, tap + and choose MASQUE or AmneziaWG.
+2. Enter a name and save the tunnel.
 3. Turn on the tunnel and approve the Android VPN request.
+
+| Add tunnel |
+| :---: |
+| <a href="docs/screenshots/en/dark/type.png"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/en/dark/type.png"><img src="docs/screenshots/en/light/type.png" width="310" alt="Add tunnel"></picture></a><br><sub><a href="docs/screenshots/en/light/type.png">Light</a> · <a href="docs/screenshots/en/dark/type.png">Dark</a></sub> |
 
 ## Permissions and privacy
 
