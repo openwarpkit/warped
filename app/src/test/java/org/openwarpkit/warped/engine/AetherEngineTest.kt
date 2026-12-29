@@ -191,4 +191,31 @@ class AetherEngineTest {
         assertEquals(failure("CORE_HANDOFF"), decodeSnapshot(longArrayOf(4, 0, 0, 0, 5)))
         assertEquals(failure("CORE_ABI"), decodeSnapshot(longArrayOf(1, 1, 0)))
     }
+
+    @Test
+    fun reportsNativeProgressSeparatelyFromTerminalErrors() {
+        val expected =
+            listOf(
+                "DNS_FAILED",
+                "REGISTERING",
+                "SCANNING",
+                "HANDSHAKE",
+                "NO_ENDPOINT",
+                "GATEWAY_TIMEOUT",
+                "CORE_MASQUE",
+                "CORE_WIREGUARD",
+                "HANDSHAKE_REPLY",
+                "HANDOFF_FAILED",
+            )
+        expected.forEachIndexed { i, name ->
+            val code = 15L + i
+            val snapshot = decodeSnapshot(longArrayOf(0, 0, 0, 0, code))
+            assertEquals(name, snapshot.event)
+            assertNull(snapshot.error)
+            assertFalse(snapshot.handoffComplete)
+            assertNull(decodeSnapshot(longArrayOf(4, 0, 0, 0, code)).event)
+        }
+        assertNull(decodeSnapshot(longArrayOf(0, 0, 0, 0, Long.MAX_VALUE)).event)
+        assertEquals(failure("CORE_DNS"), decodeSnapshot(longArrayOf(4, 0, 0, 0, 15)))
+    }
 }

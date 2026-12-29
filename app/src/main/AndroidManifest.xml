@@ -61,6 +61,23 @@
             android:process=":tor" />
 
         <service
+            android:name="org.openwarpkit.warped.engine.EntryCore0"
+            android:exported="false"
+            android:process=":entry0" />
+        <service
+            android:name="org.openwarpkit.warped.engine.EntryCore1"
+            android:exported="false"
+            android:process=":entry1" />
+        <service
+            android:name="org.openwarpkit.warped.engine.EntryCore2"
+            android:exported="false"
+            android:process=":entry2" />
+        <service
+            android:name="org.openwarpkit.warped.engine.EntryCore3"
+            android:exported="false"
+            android:process=":entry3" />
+
+        <service
             android:name="org.openwarpkit.warped.control.WarpTile"
             android:icon="@drawable/warped_notification"
             android:label="@string/app_name"

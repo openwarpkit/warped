@@ -8,6 +8,9 @@ import org.openwarpkit.warped.model.WarpSettings
 import org.openwarpkit.warped.model.checkedProfile
 import org.openwarpkit.warped.subscription.Subscription
 import org.openwarpkit.warped.subscription.SubscriptionServer
+import org.openwarpkit.warped.vpn.EntryException
+import org.openwarpkit.warped.vpn.entryPlan
+import org.openwarpkit.warped.vpn.subscriptionEntryPlan
 
 @Serializable
 data class WarpData(
@@ -32,13 +35,35 @@ data class WarpData(
         val next =
             if (profiles.none { it.id == item.id }) profiles + item
             else profiles.map { if (it.id == item.id) item else it }
-        return copy(
-            profiles = next,
-            settings = if (next.size == 1) settings.copy(defaultId = item.id) else settings,
-        )
+        val result =
+            copy(
+                profiles = next,
+                settings = if (next.size == 1) settings.copy(defaultId = item.id) else settings,
+            )
+        result.entryPlan(item).error?.let { throw EntryException(it) }
+        validateChanges(result)
+        return result
+    }
+
+    fun usesEntry(id: String): Boolean =
+        profiles.any { it.entryProfileId == id } || subscriptions.any { it.entryProfileId == id }
+
+    private fun validateChanges(next: WarpData) {
+        for (profile in profiles) {
+            val candidate = next.profiles.firstOrNull { it.id == profile.id } ?: continue
+            val problem = next.entryPlan(candidate).error ?: continue
+            if (entryPlan(profile).valid) throw EntryException(problem)
+        }
+    }
+
+    fun withSubscriptionEntry(id: String, profileId: String?): WarpData {
+        val source = subscriptions.first { it.id == id }.copy(entryProfileId = profileId)
+        subscriptionEntryPlan(source).error?.let { throw EntryException(it) }
+        return put(source).also { validateChanges(it) }
     }
 
     fun removeProfile(id: String): WarpData {
+        require(!usesEntry(id))
         val remaining = profiles.filterNot { it.id == id }
         return copy(
             profiles = remaining,

@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -37,7 +38,9 @@ import org.openwarpkit.warped.R
 import org.openwarpkit.warped.VpnStatus
 import org.openwarpkit.warped.control.WarpWidget
 import org.openwarpkit.warped.engine.engineFor
+import org.openwarpkit.warped.engine.entryEngine
 import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.dnsAddresses
 import org.openwarpkit.warped.warped
 
@@ -138,7 +141,10 @@ class WarpVpnService : VpnService() {
         val request =
             when (intent?.action) {
                 CONNECT -> Request.Manual(intent.getStringExtra(ID), current)
-                DISCONNECT -> Request.Pause(current)
+                DISCONNECT -> {
+                    warped.log.addForProfile("STOPPED", reportedProfile())
+                    Request.Pause(current)
+                }
                 APPLY,
                 RESTORE -> Request.Auto
                 BOOT -> Request.Boot
@@ -223,6 +229,9 @@ class WarpVpnService : VpnService() {
             currentCoroutineContext().ensureActive()
             if (route.missingServer) throw TunnelFailure(R.string.warped_select_server)
             if (route.uplink.type == Transport.NONE) {
+                delay(500)
+                currentCoroutineContext().ensureActive()
+                warped.log.addForProfile("NETWORK_MISSING", profile)
                 warped.report(VpnStatus(profile.id, Phase.RECONNECTING))
                 notifications.notify(NOTIFICATION, notification(profile.name, R.string.no_network))
                 return
@@ -235,6 +244,8 @@ class WarpVpnService : VpnService() {
                     applicationInfo.nativeLibraryDir,
                     engine = engineFor(profile.carrier),
                     lookup = ::lookupExit,
+                    entryEngine = { slot -> entryEngine(slot) },
+                    log = warped.log,
                     isWifiAccessBlocked = { uplinks.isBlocked(route.uplink) },
                     awaitWifiAccess = { uplinks.awaitAccess(route.uplink) },
                 ) { status ->
@@ -254,7 +265,15 @@ class WarpVpnService : VpnService() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val label = (e as? TunnelFailure)?.stringId ?: R.string.warped_failed
+            val label =
+                when (e) {
+                    is EntryException -> {
+                        warped.log.addForProfile("ENTRY_" + e.reason.name, profile)
+                        e.reason.messageId()
+                    }
+                    is TunnelFailure -> e.stringId
+                    else -> R.string.warped_failed
+                }
             handleFailure(bridge, route, label, number)
         } catch (_: LinkageError) {
             handleFailure(bridge, route, R.string.warped_failed, number)
@@ -271,15 +290,37 @@ class WarpVpnService : VpnService() {
             } catch (_: Exception) {}
         } else bridge.close()
         currentCoroutineContext().ensureActive()
-        failed(label, route.profile?.id)
+        if (route.blockOutside) warped.log.addForProfile("BLOCKED", route.profile)
+        failed(label, route.profile)
         if (route.blockOutside || route.monitor) {
             notifications.notify(NOTIFICATION, notification(route.profile?.name, label))
         } else finishAttempt(number)
     }
 
-    private fun failed(label: Int, id: String? = null) {
+    private fun reportedProfile(): WarpProfile? {
+        val id = warped.status.value.id ?: return null
+        return warped.repository.data.value?.profiles?.firstOrNull { it.id == id }
+    }
+
+    private fun failed(label: Int, profile: WarpProfile? = null) {
+        warped.log.addForProfile(
+            when (label) {
+                R.string.warped_proxy_failed -> "PROXY_FAILED"
+                R.string.warped_handshake_failed -> "HANDSHAKE_FAILED"
+                R.string.warped_entry_handoff_failed -> "ENTRY_HANDOFF_FAILED"
+                R.string.warped_handoff_failed -> "HANDOFF_FAILED"
+                R.string.warped_select_server -> "SERVER_MISSING"
+                R.string.warped_unsupported_server -> "UNSUPPORTED_SERVER"
+                R.string.vpn_permission_required -> "VPN_PERMISSION"
+                R.string.warped_load_failed -> "LOAD_FAILED"
+                R.string.config_error -> "CONFIG_ERROR"
+                R.string.warped_manual_unavailable -> "MANUAL_UNAVAILABLE"
+                else -> "FAILED"
+            },
+            profile,
+        )
         warped.error.value = label
-        warped.report(VpnStatus(id, Phase.FAILED))
+        warped.report(VpnStatus(profile?.id, Phase.FAILED))
     }
 
     private fun notification(name: String?, label: Int): Notification {
@@ -315,6 +356,7 @@ class WarpVpnService : VpnService() {
     }
 
     override fun onRevoke() {
+        warped.log.addForProfile("REVOKED", reportedProfile())
         scope.cancel()
         lastStart.edit { clear() }
         warped.error.value = R.string.vpn_permission_required

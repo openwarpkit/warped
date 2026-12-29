@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -43,7 +44,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Protocol
+import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.storage.WarpRepository
+import org.openwarpkit.warped.ui.WarpedNavigation
 
 @RunWith(AndroidJUnit4::class)
 class WarpedJourneyTest {
@@ -65,8 +68,7 @@ class WarpedJourneyTest {
         }
     }
 
-    private fun clickInList(id: Int) {
-        val matcher = hasText(string(id))
+    private fun clickInList(matcher: SemanticsMatcher) {
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(matcher)
         compose
             .onNode(matcher)
@@ -74,6 +76,19 @@ class WarpedJourneyTest {
             .assertIsDisplayed()
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun dialogChoice(id: Int) {
+        val choice = hasText(string(id)) and hasAnyAncestor(isDialog())
+        awaitNode(choice)
+        compose.onNode(choice).assertIsEnabled().performClick()
+    }
+
+    private fun draftProfile(): WarpProfile {
+        val activity = compose.activity
+        return compose.runOnIdle {
+            checkNotNull(ViewModelProvider(activity)[WarpedNavigation::class.java].editor).profile
+        }
     }
 
     private fun tab(id: Int) {
@@ -108,6 +123,8 @@ class WarpedJourneyTest {
             capture("empty")
         }
         compose.onNode(addAction).assertIsEnabled().performClick()
+        dialogChoice(R.string.warped_masque)
+        awaitNode(hasTestTag("tunnel_name"))
         compose.onNodeWithTag("tunnel_name").assertIsDisplayed()
         capture("editor")
         compose.onNodeWithTag("tunnel_name").performTextClearance()
@@ -116,19 +133,40 @@ class WarpedJourneyTest {
 
         compose.onNodeWithTag("tunnel_name").performTextInput(profileName)
         compose.onNodeWithTag("group_name").performTextInput(groupName)
-        clickInList(R.string.warped_handshake)
-        compose.onNodeWithText(string(R.string.warped_subscriptions)).performClick()
-        clickInList(R.string.warped_add_subscription)
+        val initial = draftProfile()
+        assertEquals(Handshake.DIRECT, initial.handshake)
+        clickInList(hasTestTag("handshake-choice"))
+        dialogChoice(R.string.warped_choose_server)
+        awaitNode(hasTestTag("provider-page"))
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(initial, draftProfile())
+        val addSource = hasTestTag("source-add")
+        awaitNode(addSource)
+        compose.onNode(addSource).assertIsEnabled().performClick()
+        dialogChoice(R.string.warped_add_subscription)
         val source =
             hasSetTextAction() and (hasTestTag("warped_source") or hasAnyAncestor(isDialog()))
         compose.waitUntil(timeoutMillis = 10_000) {
             compose.onAllNodes(source, useUnmergedTree = true).fetchSemanticsNodes().size == 1
         }
         compose.onNode(source, useUnmergedTree = true).performTextInput(link)
-        compose.onNodeWithText(string(R.string.add)).assertIsEnabled().performClick()
-        compose.waitUntil(timeoutMillis = 20_000) {
-            compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty()
-        }
+        dialogChoice(R.string.add)
+        awaitNode(hasTestTag("server-page"))
+        compose.onNode(isDialog()).assertDoesNotExist()
+        assertEquals(initial, draftProfile())
+        val row = hasText(serverName) and hasAnyAncestor(hasTestTag("server-list"))
+        awaitNode(row and isEnabled())
+        compose.onNode(row).assertIsEnabled().performClick()
+        val selectedNode = hasText(serverName, substring = true)
+        awaitNode(hasTestTag("handshake-choice"))
+        val chosen = draftProfile()
+        assertEquals(Handshake.SUBSCRIPTION, chosen.handshake)
+        assertEquals(profileName, chosen.name)
+        assertEquals(groupName, chosen.group)
+        assertEquals(serverName, runBlocking { WarpRepository(vault).read().server(chosen)?.name })
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(selectedNode)
+        compose.onNode(selectedNode).assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.warped_server)).assertDoesNotExist()
         compose.onNodeWithText(string(R.string.save)).assertIsEnabled().performClick()
         awaitNode(hasContentDescription(profileName))
         compose.onNodeWithContentDescription(profileName).assertIsOff()

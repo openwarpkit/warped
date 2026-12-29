@@ -12,7 +12,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build"
-REVISION = "193d5f25c66e274d55aa5e784f36d7a2acdf9537"
+REVISION = "1a5f00b152a5c715bb3645ac58e5b014a22ec4a2"
 TARGETS = {
     "arm64-v8a": ("aarch64-linux-android", "aarch64-linux-android"),
     "armeabi-v7a": ("armv7-linux-androideabi", "armv7a-linux-androideabi"),

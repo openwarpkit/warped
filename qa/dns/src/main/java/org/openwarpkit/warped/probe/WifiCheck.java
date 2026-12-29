@@ -107,6 +107,10 @@ public final class WifiCheck extends Instrumentation {
             if (link.getDnsServers().size() == 1) {
                 byte[] address = link.getDnsServers().get(0).getAddress();
                 if (address.length == 4 && address[0] == (byte) 192 && address[1] == 0
+                        && address[2] == 2 && address[3] == 53) {
+                    result.putInt("virtualDns", 1);
+                }
+                if (address.length == 4 && address[0] == (byte) 192 && address[1] == 0
                         && address[2] == 2 && address[3] >= 1 && address[3] <= 6) {
                     result.putInt("pending", 1);
                     return;

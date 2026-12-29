@@ -10,6 +10,7 @@ import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.checkedProfile
 import org.openwarpkit.warped.model.dnsAddresses
+import org.openwarpkit.warped.model.dohUrl
 import org.openwarpkit.warped.model.validProxy
 
 internal class LaunchPlan(val arguments: List<String>, val manual: ManualNoise?)
@@ -20,10 +21,17 @@ internal fun WarpProfile.plan(
     libraries: String,
     helper: String? = null,
     reconnect: Boolean = false,
+    upstreamPort: Int? = null,
 ): LaunchPlan =
     with(checkedProfile()) {
         require(port in 1..65535 && directory.isAbsolute && File(libraries).isAbsolute)
-        require((helper != null) == (handshake == Handshake.SUBSCRIPTION))
+        require(entryProfileId == null || upstreamPort != null)
+        require(
+            (helper != null) ==
+                (handshake == Handshake.SUBSCRIPTION ||
+                    handshake == Handshake.PROXY && upstreamPort != null),
+        )
+        if (upstreamPort != null) require(upstreamPort in 1..65535 && upstreamPort != port)
         if (helper != null) {
             require(validProxy(helper) && java.net.URI(helper).host == "127.0.0.1")
         }
@@ -34,6 +42,7 @@ internal fun WarpProfile.plan(
             }
 
             option("--bind", "127.0.0.1:$port")
+            if (upstreamPort != null) option("--upstream", "socks5://127.0.0.1:$upstreamPort")
             option("--config", directory.resolve("identity.toml").absolutePath)
             option("--native-lib-dir", libraries)
             when (protocol) {
@@ -53,7 +62,9 @@ internal fun WarpProfile.plan(
                 },
             )
             val resolvers = dnsAddresses()
-            option("--dns", resolvers.joinToString(","))
+            val doh = dohUrl()
+            if (doh == null) option("--dns", resolvers.joinToString(","))
+            else option("--warped-doh", doh)
             option("--route-block", "${TunBridge.pendingDns(resolvers)}/32")
             if (noise != Noise.MANUAL) option("--noize", noise.name.lowercase())
             add("--no-profile-retry")
@@ -103,7 +114,7 @@ internal fun WarpProfile.plan(
             when (handshake) {
                 Handshake.DIRECT -> Unit
                 Handshake.PSIPHON -> option("--handshake-via", region)
-                Handshake.PROXY -> option("--handshake-via", proxyUrl)
+                Handshake.PROXY -> option("--handshake-via", helper ?: proxyUrl)
                 Handshake.SUBSCRIPTION -> option("--handshake-via", requireNotNull(helper))
             }
         }

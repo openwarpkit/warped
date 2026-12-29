@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import libXray.LibXray
@@ -38,13 +39,17 @@ import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.openwarpkit.warped.control.ConnectionCode
 import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Handshake
+import org.openwarpkit.warped.model.ManualSettings
+import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.SplitMode
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpSettings
+import org.openwarpkit.warped.model.dohUrl
 import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.storage.WarpRepository
 import org.openwarpkit.warped.vpn.WarpVpnService
@@ -114,20 +119,24 @@ class WifiSessionTest {
         return !JSONObject(result).getJSONObject("data").getBoolean("running")
     }
 
-    private suspend fun awaitConnected(): VpnStatus =
-        withTimeout(80_000) {
+    private suspend fun awaitConnected(timeoutMs: Long = 80_000): VpnStatus =
+        withTimeout(timeoutMs) {
             app.status.first { it.phase == Phase.CONNECTED || it.phase == Phase.FAILED }
         }
 
     private var dnsMisses = 0
 
-    private suspend fun verify(step: String) {
+    private suspend fun verify(step: String, requireDoh: Boolean = false) {
         check(stopped() && TProxyService.TProxyIsRunning())
         val proof = probe(true)
         for ((key, value) in proof) {
             if (key != "network" && key != "wifi") record(step + "_" + key, value.toLong())
         }
         check(proof["vpn"] == 1 && proof["warp"] == 1 && proof["resolved"] == 1)
+        if (requireDoh) {
+            check(proof["dns"] == 1 && proof["virtualDns"] == 1 && proof["private"] == 0)
+            check(proof["a"] == 1 && proof["aaaa"] == 1 && proof["stable"] == 1)
+        }
         if (proof["a"] != 1 || proof["aaaa"] != 1) dnsMisses++
         val good =
             withTimeout(20_000) {
@@ -500,24 +509,61 @@ class WifiSessionTest {
         verify("reselected")
     }
 
+    private fun emulatorProfile(mode: String, entry: WarpProfile?): WarpProfile {
+        val base =
+            WarpProfile(
+                id = UUID.nameUUIDFromBytes("warped-wifi-test".encodeToByteArray()).toString(),
+                name = "WARP",
+            )
+        return when (mode) {
+            "h2" -> base.copy(protocol = Protocol.MASQUE_H2)
+            "wg" -> base.copy(protocol = Protocol.WIREGUARD, noise = Noise.OFF)
+            "awg" -> base.copy(protocol = Protocol.WIREGUARD, noise = Noise.FIREWALL)
+            "awg-manual" ->
+                base.copy(
+                    protocol = Protocol.WIREGUARD,
+                    noise = Noise.MANUAL,
+                    manual = ManualSettings(i1 = "<r 16>"),
+                )
+            "doh" -> base.copy(dns = "https://cloudflare-dns.com/dns-query")
+            "doh2" -> base.copy(dns = "https://dns.quad9.net/dns-query")
+            "entry" -> base.copy(entryProfileId = checkNotNull(entry).id)
+            "h3",
+            "wifi-loss",
+            "split",
+            "burst" -> base
+            else -> error("Unexpected emulator session")
+        }
+    }
+
+    private fun recordCodes() {
+        val codes = app.log.events.value.map { it.code }
+        codes.lastOrNull()?.let { record("lastCode_${it.name}", 1) }
+        for ((code, count) in codes.groupingBy { it }.eachCount()) {
+            record("code_${code.name}", count.toLong())
+        }
+    }
+
     @Test
     fun wifiSession() {
         val mode = args.getString("warpedWifiSession")
-        assumeTrue(
+        val virtual =
             mode in
                 setOf(
-                    "warmup",
-                    "recovery",
-                    "idle",
-                    "cancel",
                     "wifi-loss",
                     "burst",
-                    "secondary",
                     "split",
-                ),
-        )
+                    "h3",
+                    "h2",
+                    "wg",
+                    "awg",
+                    "awg-manual",
+                    "doh",
+                    "doh2",
+                    "entry",
+                )
+        assumeTrue(virtual || mode in setOf("warmup", "recovery", "idle", "cancel", "secondary"))
         val emulatorLoss = mode == "wifi-loss"
-        val virtual = emulatorLoss || mode == "burst" || mode == "split"
         if (virtual) WifiOnlyEmulator.requireTestDevice()
         val runner = instrumentation as WifiLabRunner
         check(context.packageName == "org.openwarpkit.warped.debug")
@@ -537,15 +583,19 @@ class WifiSessionTest {
                     !original.settings.killSwitch &&
                     !original.settings.onBoot,
             )
+            val entry =
+                if (mode == "entry") {
+                    WarpProfile(
+                        id =
+                            UUID.nameUUIDFromBytes("warped-wifi-entry".encodeToByteArray())
+                                .toString(),
+                        name = "MASQUE HTTP/3",
+                        protocol = Protocol.MASQUE_H3,
+                    )
+                } else null
             val profile =
                 when {
-                    virtual ->
-                        WarpProfile(
-                            id =
-                                UUID.nameUUIDFromBytes("warped-wifi-test".encodeToByteArray())
-                                    .toString(),
-                            name = "WARP",
-                        )
+                    virtual -> emulatorProfile(checkNotNull(mode), entry)
                     mode == "secondary" -> {
                         val main = checkNotNull(original.defaultProfile)
                         val second = original.subscriptions.single { it.id != main.subscriptionId }
@@ -579,15 +629,22 @@ class WifiSessionTest {
                 )
             val temporary =
                 WarpData(
-                    profiles = listOf(profile),
+                    profiles = listOfNotNull(profile, entry),
                     subscriptions = sources,
                     settings = settings,
                 )
             check(app.repository.read() == WarpData())
             requireWifiWithoutVpn()
+            val identity = if (virtual) runner.emulatorIdentity(profile) else null
+            val entryIdentity = entry?.let { runner.emulatorIdentity(it, entry = true) }
             if (!emulatorLoss) check(cm.bindProcessToNetwork(network))
             try {
-                runner.copyIdentity(profile.id, virtual)
+                if (identity != null) {
+                    record("identityReused", if (identity.prepare()) 1 else 0)
+                    if (entryIdentity != null) {
+                        record("entryIdentityReused", if (entryIdentity.prepare()) 1 else 0)
+                    }
+                } else runner.copyIdentity(profile.id)
                 app.repository.change { temporary }
                 check(WarpRepository(runner.original).read() == original)
                 coroutineScope {
@@ -604,10 +661,18 @@ class WifiSessionTest {
                         check(wifi() == network)
                         val start = SystemClock.elapsedRealtime()
                         WarpVpnService.connect(context, profile.id)
-                        val initial = awaitConnected()
+                        val initial = awaitConnected(if (entry == null) 80_000 else 160_000)
                         record("firstMs", SystemClock.elapsedRealtime() - start)
                         check(initial.phase == Phase.CONNECTED && initial.id == profile.id)
-                        verify("before")
+                        verify("before", requireDoh = virtual && profile.dohUrl() != null)
+                        if (entry != null) {
+                            val codes = app.log.events.value.map { it.code }
+                            check(
+                                ConnectionCode.ENTRY_READY in codes &&
+                                    ConnectionCode.ENTRY_RELEASED !in codes,
+                            )
+                            record("entryReady", 1)
+                        }
                         when (mode) {
                             "wifi-loss" -> interruptEmulatorWifi()
                             "split" -> changeSplitModes(settings)
@@ -651,6 +716,7 @@ class WifiSessionTest {
                 }
             } finally {
                 withContext(NonCancellable) {
+                    if (virtual) recordCodes()
                     try {
                         if (app.serviceRunning && app.status.value.phase != Phase.IDLE) {
                             WarpVpnService.disconnect(context)
@@ -659,7 +725,19 @@ class WifiSessionTest {
                     } finally {
                         try {
                             app.repository.change { WarpData() }
-                            withTimeout(15_000) { while (app.serviceRunning) delay(100) }
+                            withTimeout(15_000) {
+                                while (app.serviceRunning) delay(100)
+                                if (identity != null)
+                                    app.serviceLock.withLock {
+                                        record("identityRetained", if (identity.retain()) 1 else 0)
+                                        if (entryIdentity != null) {
+                                            record(
+                                                "entryIdentityRetained",
+                                                if (entryIdentity.retain()) 1 else 0,
+                                            )
+                                        }
+                                    }
+                            }
                         } finally {
                             try {
                                 if (!emulatorLoss) check(cm.bindProcessToNetwork(null))

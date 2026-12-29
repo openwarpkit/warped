@@ -75,6 +75,94 @@ class XrayHandshakeHelperTest {
     }
 
     @Test
+    fun chainedSubscriptionDialsOnlyTheAuthenticatedServerThroughLocalSocks() = runBlocking {
+        val engine = Engine()
+        val helper = XrayHandshakeHelper(true, engine::invoke)
+        try {
+            helper.start(server, 24489)
+            val config = checkNotNull(engine.config)
+            val routes = config.getValue("outbounds").jsonArray.map { it.jsonObject }
+            assertEquals(
+                listOf("trojan", "socks", "blackhole"),
+                routes.map { it.getValue("protocol").jsonPrimitive.content },
+            )
+            val stream = routes.first().getValue("streamSettings").jsonObject
+            assertEquals("tls", stream.getValue("security").jsonPrimitive.content)
+            val sockets = stream.getValue("sockopt").jsonObject
+            assertEquals("entry", sockets.getValue("dialerProxy").jsonPrimitive.content)
+            assertEquals("AsIs", sockets.getValue("domainStrategy").jsonPrimitive.content)
+            assertEquals("entry", routes[1].getValue("tag").jsonPrimitive.content)
+            val next = routes[1].getValue("settings").jsonObject
+            assertEquals("127.0.0.1", next.getValue("address").jsonPrimitive.content)
+            assertEquals(24489, next.getValue("port").jsonPrimitive.int)
+            assertFalse(routes[1].containsKey("streamSettings"))
+        } finally {
+            helper.stop()
+        }
+    }
+
+    @Test
+    fun manualHttpAndSocksProxiesOverEntryKeepTheirCredentialsAndUseTcpBootstrap() = runBlocking {
+        for ((scheme, expected) in listOf("socks5" to "socks", "http" to "http")) {
+            val engine = Engine()
+            val helper = XrayHandshakeHelper(true, engine::invoke)
+            try {
+                helper.startProxy("$scheme://alice%40name:a+b%3Ac@proxy.example:8080", 24512)
+                val config = checkNotNull(engine.config)
+                val incoming =
+                    config
+                        .getValue("inbounds")
+                        .jsonArray
+                        .single()
+                        .jsonObject
+                        .getValue("settings")
+                        .jsonObject
+                assertFalse(incoming.getValue("udp").jsonPrimitive.boolean)
+                val routes = config.getValue("outbounds").jsonArray
+                assertEquals(2, routes.size)
+                val destination = routes.first().jsonObject
+                assertEquals(expected, destination.getValue("protocol").jsonPrimitive.content)
+                val settings = destination.getValue("settings").jsonObject
+                assertEquals("proxy.example", settings.getValue("address").jsonPrimitive.content)
+                assertEquals(8080, settings.getValue("port").jsonPrimitive.int)
+                assertEquals("alice@name", settings.getValue("user").jsonPrimitive.content)
+                assertEquals("a+b:c", settings.getValue("pass").jsonPrimitive.content)
+                assertEquals(
+                    "entry",
+                    destination
+                        .getValue("streamSettings")
+                        .jsonObject
+                        .getValue("sockopt")
+                        .jsonObject
+                        .getValue("dialerProxy")
+                        .jsonPrimitive
+                        .content,
+                )
+            } finally {
+                helper.stop()
+            }
+        }
+    }
+
+    @Test
+    fun invalidEntryPortAndLoopAreRejectedBeforeXrayStarts() = runBlocking {
+        for (port in listOf(0, -1, 65536, 42722)) {
+            val engine = Engine()
+            val helper = XrayHandshakeHelper(true, engine::invoke)
+            try {
+                assertTrue(
+                    runCatching { helper.start(server, port) }.exceptionOrNull()
+                        is SubscriptionException,
+                )
+                assertFalse(engine.running)
+                assertFalse(engine.calls.contains("runXray"))
+            } finally {
+                helper.stop()
+            }
+        }
+    }
+
+    @Test
     fun udpHelperOnlyForwardsMasqueDatagramsAndRemainsPasswordProtected() = runBlocking {
         val engine = Engine()
         val helper = XrayHandshakeHelper(true, engine::invoke)

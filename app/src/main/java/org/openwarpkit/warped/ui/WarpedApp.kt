@@ -44,10 +44,14 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import org.openwarpkit.warped.R
+import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpedActions
 import org.openwarpkit.warped.model.WarpedState
+import org.openwarpkit.warped.subscription.Subscription
+import org.openwarpkit.warped.subscription.SubscriptionServer
 import org.openwarpkit.warped.ui.common.animations.AnimatedFloatIcon
 
 private enum class Tab(
@@ -63,6 +67,9 @@ private enum class Tab(
 
 internal class WarpedNavigation : ViewModel() {
     var editor by mutableStateOf<ProfileDraft?>(null)
+    var choosingServer by mutableStateOf(false)
+        private set
+
     var split by mutableStateOf<SplitDraft?>(null)
     var importing by mutableStateOf<SubscriptionDraft?>(null)
     private var scanKey: Any? = null
@@ -82,8 +89,36 @@ internal class WarpedNavigation : ViewModel() {
         return draft
     }
 
-    fun edit(profile: WarpProfile? = null, dns: Boolean = false, firstProfile: Boolean = false) {
-        editor = ProfileDraft(profile, dns, firstProfile)
+    fun edit(
+        profile: WarpProfile? = null,
+        dns: Boolean = false,
+        firstProfile: Boolean = false,
+        initialProtocol: Protocol = Protocol.MASQUE_H3,
+    ) {
+        choosingServer = false
+        editor = ProfileDraft(profile, dns, firstProfile, initialProtocol)
+    }
+
+    fun openProviders() {
+        val draft = editor ?: return
+        if (!draft.dnsOnly && !draft.pending && draft.profile.protocol.supportsHandoff)
+            choosingServer = true
+    }
+
+    fun closeProviders() {
+        choosingServer = false
+    }
+
+    fun selectServer(source: Subscription, server: SubscriptionServer) {
+        if (choosingServer && editor?.selectServer(source, server) == true) closeProviders()
+    }
+
+    fun selectPsiphon(region: String) {
+        val draft = editor ?: return
+        if (!choosingServer || !region.isPsiphonRegion()) return
+        draft.selectHandshake(Handshake.PSIPHON)
+        draft.profile = draft.profile.copy(region = region, subscriptionId = null, serverId = null)
+        closeProviders()
     }
 }
 
@@ -141,17 +176,39 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
                             ServerPicker(
                                 source = serverSource,
                                 selectedId =
-                                    if (editor != null) editor.profile.serverId
-                                    else serverSource.selectedId,
+                                    if (editor == null) serverSource.selectedId
+                                    else
+                                        editor.profile
+                                            .takeIf {
+                                                it.handshake == Handshake.SUBSCRIPTION &&
+                                                    it.subscriptionId == serverSource.id
+                                            }
+                                            ?.serverId,
                                 state = state,
                                 results = servers,
                             ) { server ->
                                 if (editor != null) {
-                                    editor.profile = editor.profile.copy(serverId = server.id)
+                                    navigation.selectServer(serverSource, server)
                                 } else {
                                     actions.selectServer(serverSource.id, server.id)
                                 }
                                 servers.close()
+                            }
+                        }
+                        editor != null && navigation.choosingServer -> {
+                            checkNotNull(editorState).SaveableStateProvider("providers") {
+                                Subscriptions(
+                                    state = state,
+                                    actions = actions,
+                                    onAdd = showImport,
+                                    onServers = servers::open,
+                                    selection =
+                                        ProviderSelection(
+                                            profile = editor.profile,
+                                            onBack = navigation::closeProviders,
+                                            onPsiphon = navigation::selectPsiphon,
+                                        ),
+                                )
                             }
                         }
                         editor != null -> {
@@ -160,8 +217,7 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
                                     draft = editor,
                                     state = state,
                                     actions = actions,
-                                    onAddSource = showImport,
-                                    onServers = { servers.open(it, false) },
+                                    onChooseServer = navigation::openProviders,
                                     onBack = { navigation.editor = null },
                                 )
                             }
@@ -183,9 +239,10 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
                                             state,
                                             actions,
                                             onEdit = { navigation.edit(it) },
-                                            onAdd = {
+                                            onAdd = { protocol ->
                                                 navigation.edit(
                                                     firstProfile = state.profiles.isEmpty(),
+                                                    initialProtocol = protocol,
                                                 )
                                             },
                                         )
@@ -218,8 +275,10 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
                 actions = actions,
                 onClose = { navigation.importing = null },
                 onImported = { source ->
-                    editor?.selectSubscription(source)
                     navigation.importing = null
+                    if (editor != null && navigation.choosingServer) {
+                        servers.open(source.id, false)
+                    }
                 },
             )
         }

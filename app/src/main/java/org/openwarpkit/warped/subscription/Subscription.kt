@@ -20,6 +20,7 @@ data class Subscription(
     val selectedId: String?,
     val updatedAt: Long,
     val id: String = UUID.randomUUID().toString(),
+    val entryProfileId: String? = null,
 ) {
     val selected: SubscriptionServer?
         get() = servers.firstOrNull { it.id == selectedId }

@@ -367,8 +367,12 @@ class OfflineControlsTest {
         val token = UUID.randomUUID().toString()
         val data = "trojan://$token@proxy.example.org:443#fixture"
         compose.onNodeWithContentDescription(string(R.string.warped_subscriptions)).performClick()
-        awaitEnabled(add)
-        compose.onNode(hasText(add) or hasContentDescription(add)).performClick()
+        val addSource = hasTestTag("source-add") and isEnabled()
+        compose.waitUntil(10_000) { compose.onAllNodes(addSource).fetchSemanticsNodes().size == 1 }
+        compose.onNode(addSource).performClick()
+        val inDialog = hasAnyAncestor(isDialog())
+        compose.onNode(hasText(string(R.string.warped_add_psiphon)) and inDialog).assertIsEnabled()
+        compose.onNode(hasText(add) and inDialog).assertIsEnabled().performClick()
         compose.waitUntil(timeoutMillis = 10_000) {
             compose.onAllNodes(source, useUnmergedTree = true).fetchSemanticsNodes().size == 1
         }

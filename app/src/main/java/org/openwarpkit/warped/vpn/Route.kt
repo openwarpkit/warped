@@ -129,6 +129,7 @@ internal data class Route(
     val blockOutside: Boolean,
     val monitor: Boolean,
     val includedApps: Set<String>? = null,
+    val entries: EntryPlan = EntryPlan(),
 ) {
     val missingServer: Boolean
         get() = profile?.handshake == Handshake.SUBSCRIPTION && server == null
@@ -164,5 +165,6 @@ internal fun WarpData.route(request: Request, network: Uplink): Route {
         settings.killSwitch,
         settings.autoConnect,
         settings.includedApps.takeIf { settings.splitMode == SplitMode.INCLUDE },
+        profile?.let { entryPlan(it) } ?: EntryPlan(),
     )
 }

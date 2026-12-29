@@ -23,6 +23,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.openwarpkit.warped.R
 import org.openwarpkit.warped.VpnStatus
+import org.openwarpkit.warped.control.ConnectionCode
+import org.openwarpkit.warped.control.ConnectionLog
 import org.openwarpkit.warped.engine.AetherEngine
 import org.openwarpkit.warped.engine.EngineRequest
 import org.openwarpkit.warped.engine.EngineSession
@@ -30,6 +32,7 @@ import org.openwarpkit.warped.engine.EngineSnapshot
 import org.openwarpkit.warped.engine.EngineState
 import org.openwarpkit.warped.model.Carrier
 import org.openwarpkit.warped.model.Handshake
+import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
@@ -58,6 +61,7 @@ class TunnelSessionTest {
         transport: Transport = Transport.WIFI,
     ) : TunnelForwarder, HandshakeHelper {
         val states = ArrayDeque<EngineSnapshot>()
+        val log = ConnectionLog()
         val actions = mutableListOf<String>()
         val requests = mutableListOf<EngineRequest>()
         val statuses = mutableListOf<VpnStatus>()
@@ -116,6 +120,7 @@ class TunnelSessionTest {
                 engine,
                 this,
                 clock = clock,
+                log = log,
                 pause = { millis ->
                     currentCoroutineContext().ensureActive()
                     if (done.isCompleted) awaitCancellation()
@@ -736,6 +741,30 @@ class TunnelSessionTest {
     }
 
     @Test
+    fun nativeSignalsNeverCarryProfileSecretsOrChangeTheWireGuardLabel() = runBlocking {
+        for (noise in listOf(Noise.FIREWALL, Noise.OFF)) {
+            val selected =
+                WarpProfile(name = "private-profile", protocol = Protocol.WIREGUARD, noise = noise)
+            val lab = Lab(selected, null)
+            lab.states.add(EngineSnapshot(EngineState.STARTING, event = "SECRET"))
+            lab.states.add(EngineSnapshot(EngineState.STARTING, event = "SCANNING"))
+            lab.states.add(pending)
+            lab.untilConnected()
+            val events = lab.log.events.value
+            assertTrue(events.any { it.code == ConnectionCode.FAILED })
+            assertTrue(events.any { it.code == ConnectionCode.SCANNING })
+            assertTrue(events.any { it.code == ConnectionCode.CONNECTED })
+            assertTrue(
+                events.all {
+                    it.protocol == Protocol.WIREGUARD && it.obfuscated == (noise != Noise.OFF)
+                },
+            )
+            assertFalse(lab.log.export().contains("SECRET"))
+            assertFalse(lab.log.export().contains(selected.name))
+        }
+    }
+
+    @Test
     fun directProtocolsNeverStartTheSubscriptionHelper() = runBlocking {
         for (mode in listOf(Protocol.MASQUE_H3, Protocol.MASQUE_H2, Protocol.WIREGUARD)) {
             val lab = Lab(WarpProfile(name = "WARP", protocol = mode), null)
@@ -744,5 +773,59 @@ class TunnelSessionTest {
             assertEquals(0, lab.helperStarts)
             assertNull(lab.requests.single().option("--handshake-via"))
         }
+    }
+
+    @Test
+    fun replyDuringGatewayRetryWindowDoesNotInterruptMigration() = runBlocking {
+        val lab = Lab()
+        lab.udpHandoff = true
+        lab.states.addAll(
+            listOf(
+                EngineSnapshot(EngineState.STARTING, event = "HANDSHAKE_REPLY"),
+                EngineSnapshot(EngineState.STARTING),
+                handedOff,
+            ),
+        )
+        lab.onPoll = { if (it == 1) lab.clock += 20_000.milliseconds }
+        lab.untilConnected()
+        assertEquals(1, lab.requests.size)
+        val events = lab.log.events.value.map { it.code }
+        assertTrue(ConnectionCode.HANDSHAKE_REPLY in events)
+        assertFalse(ConnectionCode.RETRY_GATEWAY in events)
+        assertTrue(
+            events.indexOf(ConnectionCode.HANDSHAKE_REPLY) <
+                events.indexOf(ConnectionCode.HANDSHAKE_DONE),
+        )
+        assertEquals(1, lab.actions.count { it == "stopHelper" })
+    }
+
+    @Test
+    fun unsuccessfulTransferAfterProxyReplyIsDistinctFromAFailedHandshake() {
+        val lab = Lab()
+        lab.states.addAll(
+            listOf(
+                EngineSnapshot(EngineState.STARTING, event = "HANDSHAKE_REPLY"),
+                EngineSnapshot(EngineState.STARTING, event = "HANDOFF_FAILED"),
+                EngineSnapshot(EngineState.STARTING),
+            ),
+        )
+        lab.onPoll = { if (it == 3) lab.clock += profile.startupTimeout }
+        val error = assertThrows(TunnelFailure::class.java) { runBlocking { lab.session.run() } }
+        assertEquals(R.string.warped_handoff_failed, error.stringId)
+        assertFalse(lab.helperRunning)
+        assertFalse("forward" in lab.actions)
+        val progress = HandoffProgress(true)
+        assertEquals(
+            R.string.warped_handshake_failed,
+            progress.message(R.string.warped_handshake_failed),
+        )
+        assertEquals("HANDSHAKE_REPLY", progress.observe("HANDSHAKE_REPLY"))
+        assertTrue(progress.switching)
+        assertEquals("ENTRY_HANDOFF_FAILED", progress.observe("HANDOFF_FAILED"))
+        assertFalse(progress.switching)
+        assertEquals(
+            R.string.warped_entry_handoff_failed,
+            progress.message(R.string.warped_handshake_failed),
+        )
     }
 }

@@ -197,22 +197,29 @@ class ProfileModesTest {
     }
 
     @Test
-    fun reselectingSubscriptionDoesNotChangeThePinnedServerOrRepairMissingServerSilently() {
+    fun openingAProviderDoesNotChangeThePinnedServerOrRepairMissingServerSilently() {
         val a = SubscriptionServer("a", "first", "vless", "fixture-a")
         val b = SubscriptionServer("b", "second", "vless", "fixture-b")
         val source = Subscription(null, listOf(a, b), a.id, 1)
         val another = Subscription(null, listOf(a), a.id, 1)
-        val draft = ProfileDraft(WarpProfile(name = "A"), false)
-        draft.selectHandshake(Handshake.SUBSCRIPTION)
-        draft.selectSubscription(source)
-        draft.profile = draft.profile.copy(serverId = b.id)
-        draft.selectSubscription(source)
+        val navigation = WarpedNavigation()
+        navigation.edit(WarpProfile(name = "A"))
+        val draft = checkNotNull(navigation.editor)
+        navigation.openProviders()
+        navigation.selectServer(source, b)
+        assertFalse(navigation.choosingServer)
+        assertEquals(source.id, draft.profile.subscriptionId)
         assertEquals(b.id, draft.profile.serverId)
-        draft.selectSubscription(another)
+        navigation.openProviders()
+        navigation.selectServer(another, b)
+        assertTrue(navigation.choosingServer)
+        assertEquals(source.id, draft.profile.subscriptionId)
+        navigation.closeProviders()
         draft.selectProtocol(Protocol.MASQUE_H2)
         assertNull(draft.candidate().serverId)
         draft.selectProtocol(Protocol.MASQUE_H3)
-        draft.selectSubscription(source.copy(servers = listOf(a)))
+        navigation.openProviders()
+        navigation.selectServer(source.copy(servers = listOf(a)), b)
         assertEquals(b.id, draft.profile.serverId)
         assertEquals(
             ProfileError.SERVER,
@@ -220,5 +227,48 @@ class ProfileModesTest {
         )
         assertNull(draft.error(state.copy(subscriptions = listOf(source))))
         assertTrue(draft.dirty)
+    }
+
+    @Test
+    fun providerChoiceRequiresALiveHttp3DraftAndAnExplicitSelection() {
+        val navigation = WarpedNavigation()
+        val primary = WarpProfile(name = "A", ip = IpMode.DUAL)
+        navigation.openProviders()
+        assertFalse(navigation.choosingServer)
+        navigation.edit(primary, dns = true)
+        navigation.openProviders()
+        assertFalse(navigation.choosingServer)
+        for (mode in listOf(Protocol.MASQUE_H2, Protocol.WIREGUARD)) {
+            navigation.edit(initialProtocol = mode)
+            navigation.openProviders()
+            assertFalse(navigation.choosingServer)
+        }
+        navigation.edit(primary)
+        navigation.openProviders()
+        assertTrue(navigation.choosingServer)
+        navigation.selectPsiphon("ZZ")
+        assertEquals(primary, navigation.editor?.profile)
+        navigation.closeProviders()
+        navigation.selectPsiphon("DE")
+        assertEquals(primary, navigation.editor?.profile)
+        navigation.openProviders()
+        navigation.selectPsiphon("DE")
+        assertFalse(navigation.choosingServer)
+        val current = checkNotNull(navigation.editor)
+        assertEquals(Handshake.PSIPHON, current.profile.handshake)
+        assertEquals(IpMode.IPV4, current.profile.ip)
+        assertEquals("DE", current.profile.region)
+        current.selectHandshake(Handshake.DIRECT)
+        assertEquals(primary, current.candidate())
+    }
+
+    @Test
+    fun psiphonChoicesIncludeAnUnsavedLegacyRegionWithoutDuplicatingIt() {
+        val saved = setOf("US", "FI")
+        assertEquals(listOf("DE", "FI", "US"), psiphonChoices(saved, "DE"))
+        assertEquals(listOf("FI", "US"), psiphonChoices(saved, "US"))
+        assertEquals(listOf("FI", "US"), psiphonChoices(saved, null))
+        assertTrue(psiphonChoices(emptySet(), "").isEmpty())
+        assertEquals(setOf("US", "FI"), saved)
     }
 }

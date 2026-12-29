@@ -72,7 +72,51 @@ class ProfileDraftTest {
             draft.selectHandshake(Handshake.DIRECT)
             assertEquals(IpMode.DUAL, draft.profile.ip)
             assertEquals("", draft.candidate().region)
+            assertFalse(draft.dirty)
+            draft.selectHandshake(Handshake.PROXY)
+            assertTrue(draft.dirty)
+            assertEquals("socks5://127.0.0.1:1080", draft.candidate().proxyUrl)
         }
+    }
+
+    @Test
+    fun returningToDirectPreservesActualEditsAndValidation() {
+        val initial = profile.copy(ip = IpMode.DUAL)
+        val draft = ProfileDraft(initial, false)
+        draft.selectHandshake(Handshake.PSIPHON)
+        draft.profile = draft.profile.copy(region = "DE", name = "")
+        draft.selectHandshake(Handshake.DIRECT)
+        assertTrue(draft.dirty)
+        assertEquals(ProfileError.NAME, draft.error(state))
+        draft.profile = draft.profile.copy(name = initial.name)
+        assertFalse(draft.dirty)
+        assertNull(draft.error(state))
+        draft.profile = draft.profile.copy(endpoint = "invalid")
+        assertTrue(draft.dirty)
+        assertEquals(ProfileError.ENDPOINT, draft.error(state))
+        draft.profile = draft.profile.copy(endpoint = "", dns = "1.1.1.1")
+        assertTrue(draft.dirty)
+        assertNull(draft.error(state))
+    }
+
+    @Test
+    fun changingASavedHandshakeOrHttp2RegionRemainsDirty() {
+        val assisted =
+            ProfileDraft(profile.copy(handshake = Handshake.PSIPHON, region = "DE"), false)
+        assisted.selectHandshake(Handshake.DIRECT)
+        assertTrue(assisted.dirty)
+        val carrier =
+            ProfileDraft(
+                profile.copy(
+                    protocol = Protocol.MASQUE_H2,
+                    carrier = Carrier.PSIPHON,
+                    region = "DE",
+                ),
+                false,
+            )
+        carrier.profile = carrier.profile.copy(region = "GB")
+        assertTrue(carrier.dirty)
+        assertEquals("GB", carrier.candidate().region)
     }
 
     @Test
@@ -91,8 +135,7 @@ class ProfileDraftTest {
                 ech = true,
                 verifyCertificate = true,
             )
-        draft.selectHandshake(Handshake.SUBSCRIPTION)
-        draft.selectSubscription(source)
+        assertTrue(draft.selectServer(source, source.servers.single()))
         assertEquals(Noise.OFF, draft.candidate().noise)
         draft.selectProtocol(Protocol.MASQUE_H2)
         draft.profile = draft.profile.copy(carrier = Carrier.TOR)
@@ -121,8 +164,7 @@ class ProfileDraftTest {
     @Test
     fun staleSubscriptionCannotBindAnotherNodeOrFallBackToDirect() {
         val draft = ProfileDraft(profile, false)
-        draft.selectHandshake(Handshake.SUBSCRIPTION)
-        draft.selectSubscription(source)
+        assertTrue(draft.selectServer(source, source.servers.single()))
         assertEquals("example.org", source.publicName())
         assertEquals("selected", draft.candidate().serverId)
         assertNull(draft.error(state.copy(subscriptions = listOf(source))))
@@ -154,15 +196,115 @@ class ProfileDraftTest {
     }
 
     @Test
-    fun credentialsAreTrackedEvenWhenOtherFieldsHaveNotChanged() {
-        val draft = ProfileDraft(profile.copy(team = "example", accessToken = "before"), false)
+    fun hiddenSettingsSurviveEditsAndCredentialsAreStillValidated() {
+        val existing =
+            profile.copy(
+                team = "example",
+                accessToken = "before",
+                ech = true,
+                verifyCertificate = true,
+            )
+        val draft = ProfileDraft(existing, false)
         assertFalse(draft.dirty)
-        draft.token.setTextAndPlaceCursorAtEnd("updated")
+        draft.profile = draft.profile.copy(sni = "gateway.example.org")
         assertTrue(draft.dirty)
+        assertEquals(existing.copy(sni = "gateway.example.org"), draft.candidate())
+        draft.selectProtocol(Protocol.MASQUE_H2)
+        assertEquals(
+            existing.copy(sni = "gateway.example.org", protocol = Protocol.MASQUE_H2),
+            draft.candidate(),
+        )
+        draft.profile = draft.profile.copy(accessToken = "updated")
         assertEquals("updated", draft.candidate().accessToken)
         assertFalse(draft.candidate().toString().contains("updated"))
-        draft.token.setTextAndPlaceCursorAtEnd("")
+        draft.profile = draft.profile.copy(accessToken = "")
         assertEquals(ProfileError.ADVANCED, draft.error(state))
+    }
+
+    @Test
+    fun creationStartsInTheSelectedFamilyAndOffersOnlyMasqueHttpVersions() {
+        val masque =
+            ProfileDraft(null, false, firstProfile = true, initialProtocol = Protocol.MASQUE_H3)
+        val wg =
+            ProfileDraft(null, false, firstProfile = true, initialProtocol = Protocol.WIREGUARD)
+        assertEquals(listOf(Protocol.MASQUE_H3, Protocol.MASQUE_H2), httpProtocols)
+        assertEquals(Protocol.MASQUE_H3, masque.candidate().protocol)
+        assertEquals(Protocol.WIREGUARD, wg.candidate().protocol)
+        assertFalse(wg.candidate().noise == Noise.OFF)
+        for (draft in listOf(masque, wg)) {
+            assertTrue(draft.isNew)
+            assertFalse(draft.dirty)
+            assertNull(draft.error(state))
+        }
+        val original = profile.copy(protocol = Protocol.MIM, innerEndpoint = "192.0.2.6:2408")
+        assertEquals(
+            original,
+            ProfileDraft(original, false, initialProtocol = Protocol.WIREGUARD).candidate(),
+        )
+    }
+
+    @Test
+    fun wireGuardLabelDependsOnTheActiveObfuscationSetting() {
+        val wg = profile.copy(protocol = Protocol.WIREGUARD)
+        for (noise in Noise.entries) {
+            val expected = if (noise == Noise.OFF) "WireGuard" else "AmneziaWG"
+            assertEquals(expected, wg.copy(noise = noise).protocolLabel("AmneziaWG"))
+        }
+        assertEquals("MASQUE HTTP/3", profile.protocolLabel("AmneziaWG"))
+    }
+
+    @Test
+    fun flagsAreLimitedToTheSelectedPsiphonRoute() {
+        val direct = profile.copy(region = "DE")
+        val helper = direct.copy(handshake = Handshake.PSIPHON)
+        val carrier = direct.copy(protocol = Protocol.MASQUE_H2, carrier = Carrier.PSIPHON)
+        assertNull(direct.psiphonCountry)
+        assertNull(direct.copy(handshake = Handshake.PROXY).psiphonCountry)
+        assertEquals("DE", helper.psiphonCountry)
+        assertEquals("DE", carrier.psiphonCountry)
+        assertNull(carrier.copy(carrier = Carrier.TOR).psiphonCountry)
+        assertNull(carrier.copy(region = "").psiphonCountry)
+    }
+
+    @Test
+    fun serverLabelsUseOnlyThePublicHostAndPinnedServer() {
+        val pinned =
+            profile.copy(
+                handshake = Handshake.SUBSCRIPTION,
+                subscriptionId = source.id,
+                serverId = source.selectedId,
+            )
+        val selected = state.copy(subscriptions = listOf(source))
+        assertEquals("example.org • First", pinned.handshakeServerLabel(selected))
+        val single = state.copy(subscriptions = listOf(source.copy(url = null)))
+        assertEquals("First", pinned.handshakeServerLabel(single))
+        assertNull(pinned.copy(serverId = "missing").handshakeServerLabel(selected))
+        assertNull(pinned.handshakeServerLabel(state))
+    }
+
+    @Test
+    fun onlyAnExplicitValidServerSelectionChangesTheHandshakeAndPinsIpv4() {
+        val initial = profile.copy(ip = IpMode.DUAL)
+        val draft = ProfileDraft(initial, false)
+        val other = source.servers.first().copy(id = "other", name = "Another")
+        assertFalse(draft.selectServer(source, other))
+        assertFalse(draft.dirty)
+        assertEquals(initial, draft.candidate())
+        val provider = source.copy(servers = source.servers + other)
+        assertTrue(draft.selectServer(provider, other))
+        val selected = draft.candidate()
+        assertEquals(Handshake.SUBSCRIPTION, selected.handshake)
+        assertEquals(provider.id, selected.subscriptionId)
+        assertEquals(other.id, selected.serverId)
+        assertEquals(IpMode.IPV4, selected.ip)
+        assertFalse(draft.selectServer(source, other))
+        assertEquals(selected, draft.candidate())
+        draft.selectHandshake(Handshake.DIRECT)
+        assertEquals(initial, draft.candidate())
+        assertFalse(draft.dirty)
+        val wg = ProfileDraft(initial.copy(protocol = Protocol.WIREGUARD), false)
+        assertFalse(wg.selectServer(provider, other))
+        assertFalse(wg.dirty)
     }
 
     @Test

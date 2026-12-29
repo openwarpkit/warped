@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.runBlocking
@@ -23,6 +24,7 @@ import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.storage.WarpRepository
 import org.openwarpkit.warped.subscription.ShareLink
 import org.openwarpkit.warped.subscription.Subscription
+import org.openwarpkit.warped.ui.WarpedNavigation
 import org.openwarpkit.warped.ui.renderFlag
 
 @RunWith(AndroidJUnit4::class)
@@ -55,6 +57,39 @@ class OfflineRoutingUiTest {
 
     private fun dialogClick(id: Int) = click(hasText(str(id)) and hasAnyAncestor(isDialog()))
 
+    private fun draftProfile(): WarpProfile {
+        val activity = compose.activity
+        return compose.runOnIdle {
+            checkNotNull(ViewModelProvider(activity)[WarpedNavigation::class.java].editor).profile
+        }
+    }
+
+    private fun chooseProvider() {
+        val field = hasTestTag("handshake-choice")
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(field)
+        click(field)
+        val choice = hasAnyAncestor(isDialog())
+        await(hasText(str(R.string.warped_choose_server)) and choice)
+        compose.onNode(hasText(str(R.string.warped_direct)) and choice).assertIsDisplayed()
+        compose.onNode(hasText(str(R.string.proxy)) and choice).assertIsDisplayed()
+        compose.onNode(hasText(str(R.string.warped_subscriptions)) and choice).assertDoesNotExist()
+        compose.onNode(hasText("Psiphon") and choice).assertDoesNotExist()
+        dialogClick(R.string.warped_choose_server)
+        await(hasTestTag("provider-page"))
+        compose.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    private fun chooseSource(source: Subscription) {
+        click(hasTestTag("provider-${source.id}"))
+        await(hasTestTag("server-page"))
+        compose.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    private fun systemBack() {
+        val activity = compose.activity
+        compose.runOnIdle { activity.onBackPressedDispatcher.onBackPressed() }
+    }
+
     private fun verifyDraft(block: (WarpRepository) -> Unit) {
         val repo = compose.activity.warped.repository
         val old = runBlocking { repo.read() }
@@ -72,7 +107,7 @@ class OfflineRoutingUiTest {
             listOf("First", "Second").mapIndexed { i, name ->
                 checkNotNull(ShareLink.parse("trojan://demo@127.0.0.1:${i+1}#$name"))
             }
-        val source = Subscription(null, servers, servers.first().id, 123L)
+        val source = Subscription("https://example.org", servers, servers.first().id, 123L)
         val profile =
             WarpProfile(
                 name = "WARP",
@@ -81,7 +116,7 @@ class OfflineRoutingUiTest {
                 serverId = servers.last().id,
             )
         runBlocking { repo.change { WarpData().put(source).save(profile) } }
-        val label = hasText(str(R.string.warped_handshake) + " · Second")
+        val label = hasText(str(R.string.warped_handshake_prefix) + " example.org • Second")
         await(label)
         click(label)
         val field = hasTestTag("tunnel_name")
@@ -137,7 +172,7 @@ class OfflineRoutingUiTest {
         await(hasTestTag("server-list"))
         compose.onNode(isDialog()).assertDoesNotExist()
         await(hasText(str(R.string.warped_no_response)))
-        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        systemBack()
         await(hasContentDescription(str(R.string.settings)))
         compose.onNodeWithText("Node2").assertIsDisplayed()
         assertEquals(nodes[2].id, runBlocking { repo.read() }.subscriptions.single().selectedId)
@@ -162,7 +197,7 @@ class OfflineRoutingUiTest {
         val name = hasTestTag("tunnel_name")
         await(name)
         compose.onNode(name).performTextReplacement("WARP 2")
-        val server = hasText(str(R.string.warped_server))
+        val server = hasTestTag("handshake-choice")
         val list = compose.onNode(hasScrollToIndexAction())
         list.performScrollToIndex(1)
         compose.onNode(server).assertIsDisplayed()
@@ -170,9 +205,11 @@ class OfflineRoutingUiTest {
             list.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
         val before = offset()
         assertTrue(before > 0f)
-        click(server)
-        await(hasTestTag("server-page"))
-        compose.onNode(isDialog()).assertDoesNotExist()
+        val unsaved = draftProfile()
+        chooseProvider()
+        assertEquals(unsaved, draftProfile())
+        chooseSource(source)
+        assertEquals(unsaved, draftProfile())
         compose.onNodeWithText("Node25").assertIsSelected().assertIsDisplayed()
         compose.onNodeWithTag("server-search").performTextReplacement("Node38")
         compose.activityRule.scenario.recreate()
@@ -181,16 +218,23 @@ class OfflineRoutingUiTest {
         compose.onNode(result).assertIsDisplayed()
         compose.onNodeWithText("Node25").assertDoesNotExist()
         click(hasContentDescription(str(R.string.back)))
+        await(hasTestTag("provider-page"))
+        assertEquals(unsaved, draftProfile())
+        systemBack()
         await(server)
         assertEquals(before, offset(), 0.01f)
-        compose.onNodeWithText("Node25").assertIsDisplayed()
-        click(server)
-        await(hasTestTag("server-page"))
+        assertEquals(unsaved, draftProfile())
+        compose.onNodeWithText("example.org • Node25").assertIsDisplayed()
+        chooseProvider()
+        chooseSource(source)
         compose.onNodeWithTag("server-search").performTextReplacement("Node38")
         click(result)
         await(server)
         assertEquals(before, offset(), 0.01f)
-        compose.onNodeWithText("Node38").assertIsDisplayed()
+        compose.onNodeWithText("example.org • Node38").assertIsDisplayed()
+        compose.onNodeWithText(str(R.string.warped_server)).assertDoesNotExist()
+        compose.onNodeWithText(str(R.string.warped_subscriptions)).assertDoesNotExist()
+        assertEquals(unsaved.copy(serverId = servers[38].id), draftProfile())
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(name)
         assertEquals(
             "WARP 2",
@@ -202,6 +246,123 @@ class OfflineRoutingUiTest {
         val saved = runBlocking { repo.read() }
         assertEquals(servers[38].id, saved.profiles.single().serverId)
         assertEquals(servers[1].id, saved.subscriptions.single().selectedId)
+    }
+
+    @Test
+    fun providerAndServerBackLeaveDirectHandshakeAndIpUntouched() = verifyDraft { repo ->
+        val servers =
+            listOf("One", "Two").mapIndexed { i, name ->
+                checkNotNull(ShareLink.parse("trojan://demo@127.0.0.1:${i+1}#$name"))
+            }
+        val source = Subscription("https://example.org", servers, servers.first().id, 1L)
+        val profile = WarpProfile(name = "Direct test", ip = IpMode.DUAL)
+        runBlocking { repo.change { WarpData().put(source).save(profile) } }
+        click(hasText(profile.name))
+        await(hasTestTag("tunnel_name"))
+        chooseProvider()
+        assertEquals(profile, draftProfile())
+        systemBack()
+        await(hasTestTag("handshake-choice"))
+        assertEquals(profile, draftProfile())
+        chooseProvider()
+        chooseSource(source)
+        assertEquals(profile, draftProfile())
+        systemBack()
+        await(hasTestTag("provider-page"))
+        assertEquals(profile, draftProfile())
+        chooseSource(source)
+        click(hasText("Two") and hasAnyAncestor(hasTestTag("server-list")))
+        await(hasTestTag("handshake-choice"))
+        val selected = draftProfile()
+        assertEquals(Handshake.SUBSCRIPTION, selected.handshake)
+        assertEquals(source.id, selected.subscriptionId)
+        assertEquals(servers.last().id, selected.serverId)
+        assertEquals(IpMode.IPV4, selected.ip)
+        assertEquals(profile, runBlocking { repo.read().profiles.single() })
+        click(hasContentDescription(str(R.string.back)))
+        dialogClick(R.string.warped_discard)
+        await(hasContentDescription(str(R.string.settings)))
+        assertEquals(profile, runBlocking { repo.read().profiles.single() })
+        assertEquals(
+            servers.first().id,
+            runBlocking { repo.read().subscriptions.single().selectedId },
+        )
+    }
+
+    @Test
+    fun psiphonSourceUsesAnInlineFlagAndKeepsOnlyItsRegion() = verifyDraft { repo ->
+        val profile = WarpProfile(name = "Tunnel", ip = IpMode.DUAL)
+        val direct = WarpProfile(name = "Plain")
+        runBlocking { repo.change { WarpData().save(profile).save(direct) } }
+        await(hasContentDescription(profile.name))
+        click(hasContentDescription(str(R.string.warped_subscriptions)))
+        click(hasTestTag("source-add"))
+        dialogClick(R.string.warped_add_psiphon)
+        val input = hasTestTag("psiphon-region")
+        await(input)
+        compose.onNode(input).performTextReplacement("ZZ")
+        compose.onNodeWithTag("psiphon-commit").assertIsNotEnabled()
+        compose.onNodeWithText(str(R.string.warped_invalid_region)).assertExists()
+        compose.onNode(input).performTextReplacement("de")
+        click(hasTestTag("psiphon-commit"))
+        await(hasTestTag("psiphon-DE"))
+        assertTrue(runBlocking { repo.read().settings.psiphonRegions.contains("DE") })
+        click(hasContentDescription(str(R.string.tunnels)))
+        click(hasText(profile.name))
+        await(hasTestTag("tunnel_name"))
+        chooseProvider()
+        assertEquals(profile, draftProfile())
+        click(hasTestTag("psiphon-DE"))
+        await(hasTestTag("handshake-choice"))
+        val selected = draftProfile()
+        assertEquals(Handshake.PSIPHON, selected.handshake)
+        assertEquals(IpMode.IPV4, selected.ip)
+        assertEquals("DE", selected.region)
+        assertNull(selected.subscriptionId)
+        assertNull(selected.serverId)
+        click(hasText(str(R.string.save)))
+        await(hasContentDescription(profile.name))
+        val label = str(R.string.warped_handshake_prefix) + " Psiphon"
+        await(hasText(label))
+        compose.waitUntil(10_000) {
+            compose
+                .onAllNodesWithTag("handshake-flag", useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .size == 1
+        }
+        val text =
+            compose
+                .onNodeWithText(label, useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        val flag =
+            compose
+                .onNodeWithTag("handshake-flag", useUnmergedTree = true)
+                .assertIsDisplayed()
+                .fetchSemanticsNode()
+                .boundsInRoot
+        assertTrue(flag.left >= text.right && flag.height <= text.height)
+        assertTrue(kotlin.math.abs(flag.center.y - text.center.y) <= 2f)
+        compose.onNodeWithText("DE", useUnmergedTree = true).assertDoesNotExist()
+        compose.onNodeWithText(str(R.string.warped_direct)).assertDoesNotExist()
+        val data = runBlocking { repo.read() }
+        assertEquals(selected, data.profiles.first())
+        assertEquals(direct, data.profiles.last())
+
+        click(hasContentDescription(str(R.string.warped_subscriptions)))
+        click(hasContentDescription(str(R.string.warped_delete_psiphon)))
+        dialogClick(R.string.delete)
+        await(hasText(str(R.string.warped_no_servers)))
+        assertTrue(runBlocking { repo.read().settings.psiphonRegions.isEmpty() })
+        click(hasContentDescription(str(R.string.tunnels)))
+        click(hasText(profile.name))
+        await(hasTestTag("tunnel_name"))
+        chooseProvider()
+        compose.onNodeWithTag("psiphon-DE").assertIsDisplayed()
+        systemBack()
+        await(hasTestTag("handshake-choice"))
+        assertEquals(selected, draftProfile())
     }
 
     @Test

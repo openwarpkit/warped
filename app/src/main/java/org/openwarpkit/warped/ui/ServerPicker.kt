@@ -16,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -24,29 +25,90 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import java.io.File
+import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import org.openwarpkit.warped.R
+import org.openwarpkit.warped.WarpedApplication
+import org.openwarpkit.warped.engine.entryEngine
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.WarpedState
+import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.subscription.Subscription
 import org.openwarpkit.warped.subscription.SubscriptionError
 import org.openwarpkit.warped.subscription.SubscriptionException
 import org.openwarpkit.warped.subscription.SubscriptionServer
 import org.openwarpkit.warped.subscription.XrayHandshakeHelper
+import org.openwarpkit.warped.vpn.EntryChain
+import org.openwarpkit.warped.vpn.EntryError
+import org.openwarpkit.warped.vpn.EntryException
+import org.openwarpkit.warped.vpn.EntryPlan
+import org.openwarpkit.warped.vpn.messageId
+import org.openwarpkit.warped.vpn.subscriptionEntryPlan
+import org.openwarpkit.warped.warped
+
+internal data class ServerRevision(
+    val updatedAt: Long,
+    val entryId: String?,
+    val route: String?,
+) {
+    override fun toString() = "ServerRevision"
+}
+
+internal fun Subscription.revision(plan: EntryPlan): ServerRevision {
+    if (!plan.required) return ServerRevision(updatedAt, entryProfileId, null)
+    val digest = MessageDigest.getInstance("SHA-256")
+    fun include(value: String?) {
+        digest.update(value.orEmpty().encodeToByteArray())
+        digest.update(0)
+    }
+    include(plan.error?.name)
+    include(plan.temporaryId)
+    plan.nodes.values.forEach { node ->
+        include(Json.encodeToString(node.profile))
+        include(node.server?.id)
+        include(node.temporaryId)
+    }
+    return ServerRevision(updatedAt, entryProfileId, digest.digest().toHexString())
+}
+
+internal class ServerCheck(
+    val app: WarpedApplication,
+    val source: Subscription,
+    val plan: EntryPlan,
+) {
+    val version = source.revision(plan)
+
+    fun ensureCurrent() {
+        val current = app.repository.data.value ?: throw CancellationException()
+        val saved = current.subscriptions.firstOrNull { it.id == source.id }
+        if (
+            saved == null ||
+                saved.updatedAt != source.updatedAt ||
+                saved.entryProfileId != source.entryProfileId ||
+                current.subscriptionEntryPlan(saved) != plan ||
+                app.status.value.phase in setOf(Phase.STARTING, Phase.RECONNECTING)
+        )
+            throw CancellationException()
+    }
+}
 
 internal class ServerResults : ViewModel() {
-    private val bySource = mutableMapOf<String, Pair<Long, MutableMap<String, Int?>>>()
+    private val bySource = mutableMapOf<String, Pair<ServerRevision, MutableMap<String, Int?>>>()
 
     var sourceId by mutableStateOf<String?>(null)
         private set
 
     private var testOnOpen = false
-    private var testingVersion: Long? = null
+    private var testingVersion: ServerRevision? = null
     private var task: Job? = null
     var pending by mutableStateOf(emptySet<String>())
         private set
@@ -63,12 +125,12 @@ internal class ServerResults : ViewModel() {
         sourceId = null
     }
 
-    fun onSource(source: Subscription, blocked: Boolean) {
-        if (source.id != sourceId) return
-        if (blocked || testingVersion != source.updatedAt) stop()
+    fun onSource(request: ServerCheck, blocked: Boolean) {
+        if (request.source.id != sourceId) return
+        if (blocked || testingVersion != request.version) stop()
         if (testOnOpen && !blocked) {
             testOnOpen = false
-            start(source, source.servers)
+            start(request, request.source.servers)
         }
     }
 
@@ -79,19 +141,53 @@ internal class ServerResults : ViewModel() {
         testingVersion = null
     }
 
-    fun start(source: Subscription, servers: List<SubscriptionServer>) {
+    fun start(request: ServerCheck, servers: List<SubscriptionServer>) {
+        val source = request.source
         if (task != null || servers.isEmpty() || sourceId != source.id) return
-        val results = forSource(source)
+        val results = forSource(source, request.version)
+        servers.forEach { results.remove(it.id) }
         pending = servers.mapTo(mutableSetOf()) { it.id }
-        testingVersion = source.updatedAt
+        testingVersion = request.version
         val helper = XrayHandshakeHelper()
+        val app = request.app
         val job =
             viewModelScope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    testServers(servers, helper::measure) { batch, values ->
+                    request.ensureCurrent()
+                    val chain =
+                        EntryChain(
+                            request.plan,
+                            File(app.noBackupFilesDir, "identities"),
+                            app.applicationInfo.nativeLibraryDir,
+                            { app.entryEngine(it) },
+                        )
+                    if (request.plan.required) app.log.add("ENTRY_START")
+                    measureWithEntry(
+                        servers,
+                        chain,
+                        { batch, port ->
+                            request.ensureCurrent()
+                            helper.measure(batch, port)
+                        },
+                    ) { batch, values ->
+                        request.ensureCurrent()
                         batch.forEachIndexed { i, node -> results[node.id] = values[i] }
                         pending = pending - batch.map { it.id }.toSet()
                     }
+                    if (request.plan.required) app.log.add("ENTRY_RELEASED")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: EntryException) {
+                    currentCoroutineContext().ensureActive()
+                    app.log.add("ENTRY_${e.reason.name}")
+                    app.error.compareAndSet(
+                        null,
+                        e.reason.messageId(),
+                    )
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    app.log.add("PROXY_FAILED")
+                    app.error.compareAndSet(null, R.string.warped_proxy_failed)
                 } finally {
                     if (task === currentCoroutineContext()[Job]) {
                         pending = emptySet()
@@ -104,15 +200,58 @@ internal class ServerResults : ViewModel() {
         job.start()
     }
 
-    fun forSource(source: Subscription): MutableMap<String, Int?> {
+    fun forSource(
+        source: Subscription,
+        revision: ServerRevision = source.revision(EntryPlan()),
+    ): MutableMap<String, Int?> {
         bySource[source.id]
-            ?.takeIf { it.first == source.updatedAt }
+            ?.takeIf { it.first == revision }
             ?.let {
                 return it.second
             }
         val results = mutableStateMapOf<String, Int?>()
-        bySource[source.id] = source.updatedAt to results
+        bySource[source.id] = revision to results
         return results
+    }
+}
+
+internal suspend fun measureWithEntry(
+    servers: List<SubscriptionServer>,
+    chain: EntryChain,
+    measure: suspend (List<SubscriptionServer>, Int?) -> List<Int?>,
+    publish: (List<SubscriptionServer>, List<Int?>) -> Unit,
+) {
+    try {
+        chain.start()
+        testServers(
+            servers,
+            { batch ->
+                withContext(Dispatchers.IO) {
+                    chain.checkAlive()
+                    val port = chain.handshakePort
+                    val values =
+                        try {
+                            measure(batch, port)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (port == null || e is EntryException) throw e
+                            chain.checkAlive()
+                            if (
+                                e is SubscriptionException &&
+                                    e.reason == SubscriptionError.ALREADY_RUNNING
+                            )
+                                throw EntryException(EntryError.UNAVAILABLE)
+                            throw EntryException(EntryError.FAILED)
+                        }
+                    chain.checkAlive()
+                    values
+                }
+            },
+            publish,
+        )
+    } finally {
+        chain.stop()
     }
 }
 
@@ -127,6 +266,8 @@ internal suspend fun testServers(
             try {
                 measure(batch).also { check(it.size == batch.size) }
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: EntryException) {
                 throw e
             } catch (e: Exception) {
                 if (e is SubscriptionException && e.reason == SubscriptionError.ALREADY_RUNNING)
@@ -146,7 +287,13 @@ internal fun ServerPicker(
     results: ServerResults,
     onSelect: (SubscriptionServer) -> Unit,
 ) {
-    val delays = remember(source.id, source.updatedAt) { results.forSource(source) }
+    val app = LocalContext.current.warped
+    val plan =
+        remember(source, state.profiles, state.subscriptions) {
+            WarpData(state.profiles, state.subscriptions).subscriptionEntryPlan(source)
+        }
+    val request = remember(app, source, plan) { ServerCheck(app, source, plan) }
+    val delays = remember(source.id, request.version) { results.forSource(source, request.version) }
     var search by rememberSaveable(source.id) { mutableStateOf("") }
     val query = search.trim()
     val visible =
@@ -160,7 +307,7 @@ internal fun ServerPicker(
         }
     val blocked = state.phase == Phase.STARTING || state.phase == Phase.RECONNECTING || state.busy
     val running = results.pending.isNotEmpty()
-    LaunchedEffect(source.id, source.updatedAt, blocked) { results.onSource(source, blocked) }
+    LaunchedEffect(source.id, request.version, blocked) { results.onSource(request, blocked) }
     BackHandler(onBack = results::close)
     BoxWithConstraints(Modifier.fillMaxSize().testTag("server-page")) {
         val compact = maxWidth < 360.dp * LocalDensity.current.fontScale
@@ -173,7 +320,7 @@ internal fun ServerPicker(
                 val icon = if (running) Icons.Outlined.Stop else Icons.Outlined.Speed
                 val enabled = running || (!blocked && visible.isNotEmpty())
                 val check = {
-                    if (running) results.stop() else results.start(source, visible)
+                    if (running) results.stop() else results.start(request, visible)
                 }
                 if (compact) {
                     IconButton(onClick = check, enabled = enabled) { Icon(icon, label) }
@@ -291,7 +438,7 @@ internal fun ServerPicker(
                                 }
                             }
                             IconButton(
-                                onClick = { results.start(source, listOf(node)) },
+                                onClick = { results.start(request, listOf(node)) },
                                 enabled = !blocked && !running,
                             ) {
                                 Icon(

@@ -1,6 +1,7 @@
 package org.openwarpkit.warped.subscription
 
 import java.net.URI
+import java.net.URLDecoder
 import java.security.SecureRandom
 import java.util.Base64
 import kotlinx.coroutines.CancellationException
@@ -12,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
@@ -26,12 +28,21 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import libXray.LibXray
+import org.openwarpkit.warped.model.validProxy
 
 internal interface HandshakeHelper {
     val udpHandoff: Boolean
         get() = false
 
     suspend fun start(server: SubscriptionServer): String
+
+    suspend fun start(server: SubscriptionServer, upstreamPort: Int?): String {
+        if (upstreamPort != null) throw SubscriptionException(SubscriptionError.UNSUPPORTED_SERVER)
+        return start(server)
+    }
+
+    suspend fun startProxy(url: String, upstreamPort: Int): String =
+        throw SubscriptionException(SubscriptionError.UNSUPPORTED_SERVER)
 
     suspend fun stop()
 }
@@ -55,7 +66,19 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
         val random = SecureRandom()
     }
 
-    override suspend fun start(server: SubscriptionServer): String {
+    override suspend fun start(server: SubscriptionServer): String = start(server, null)
+
+    override suspend fun start(server: SubscriptionServer, upstreamPort: Int?): String =
+        launch(upstreamPort, udpHandoff) { outbound(server) }
+
+    override suspend fun startProxy(url: String, upstreamPort: Int): String =
+        launch(upstreamPort, false) { proxyOutbound(url) }
+
+    private suspend fun launch(
+        upstreamPort: Int?,
+        udp: Boolean,
+        outbound: () -> JsonObject,
+    ): String {
         val session = Session(this)
         var claimed = false
         try {
@@ -71,7 +94,7 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
                     if (active != null || running()) {
                         throw SubscriptionException(SubscriptionError.ALREADY_RUNNING)
                     }
-                    val outbound = outbound(server)
+                    val selected = outbound()
                     val port =
                         call("getFreePorts", buildJsonObject { put("count", 1) })
                             .getValue("ports")
@@ -79,10 +102,10 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
                             .single()
                             .jsonPrimitive
                             .int
-                    check(port in 1..65535)
+                    check(port in 1..65535 && upstreamPort != port)
                     val user = token()
                     val password = token()
-                    val config = config(outbound, port, user, password)
+                    val config = config(selected, port, user, password, upstreamPort, udp)
                     currentCoroutineContext().ensureActive()
                     active = session
                     claimed = true
@@ -112,6 +135,12 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
     override suspend fun stop() = release(null)
 
     internal suspend fun measure(servers: List<SubscriptionServer>): List<Int?> =
+        measure(servers, null)
+
+    internal suspend fun measure(
+        servers: List<SubscriptionServer>,
+        upstreamPort: Int?,
+    ): List<Int?> =
         withContext(Dispatchers.IO) {
             require(servers.size in 1..5)
             mutex.withLock {
@@ -122,7 +151,11 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
                 val configs = servers.mapIndexedNotNull { index, server ->
                     try {
                         index to
-                            buildJsonObject { putJsonArray("outbounds") { add(outbound(server)) } }
+                            buildJsonObject {
+                                putJsonArray("outbounds") {
+                                    addRoute(outbound(server), upstreamPort, false)
+                                }
+                            }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -301,11 +334,60 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
         }
     }
 
+    private fun proxyOutbound(url: String): JsonObject {
+        if (!validProxy(url)) throw SubscriptionException(SubscriptionError.UNSUPPORTED_SERVER)
+        val uri = URI(url)
+        fun decoded(value: String) = URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")
+        return buildJsonObject {
+            put("protocol", if (uri.scheme == "socks5") "socks" else "http")
+            putJsonObject("settings") {
+                put("address", uri.host.removeSurrounding("[", "]"))
+                put("port", uri.port)
+                uri.rawUserInfo?.let { auth ->
+                    put("user", decoded(auth.substringBefore(':')))
+                    put("pass", decoded(auth.substringAfter(':', "")))
+                }
+            }
+        }
+    }
+
+    private fun JsonArrayBuilder.addRoute(node: JsonObject, upstreamPort: Int?, udp: Boolean) {
+        if (upstreamPort == null) {
+            add(if (udp) JsonObject(node + ("tag" to JsonPrimitive("warp"))) else node)
+            return
+        }
+        require(upstreamPort in 1..65535)
+        val stream = node["streamSettings"]?.jsonObject.orEmpty()
+        val sockopt = buildJsonObject {
+            put("dialerProxy", "entry")
+            put("domainStrategy", "AsIs")
+        }
+        add(
+            buildJsonObject {
+                node.forEach { (key, value) -> if (key != "streamSettings") put(key, value) }
+                put("streamSettings", JsonObject(stream + ("sockopt" to sockopt)))
+                put("tag", "warp")
+            },
+        )
+        add(
+            buildJsonObject {
+                put("tag", "entry")
+                put("protocol", "socks")
+                putJsonObject("settings") {
+                    put("address", "127.0.0.1")
+                    put("port", upstreamPort)
+                }
+            },
+        )
+    }
+
     private fun config(
         outbound: JsonObject,
         port: Int,
         user: String,
         password: String,
+        upstreamPort: Int?,
+        udp: Boolean,
     ): JsonObject = buildJsonObject {
         putJsonObject("log") { put("logLevel", "none") }
         putJsonArray("inbounds") {
@@ -316,8 +398,8 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
                     put("protocol", "socks")
                     putJsonObject("settings") {
                         put("auth", "password")
-                        put("udp", udpHandoff)
-                        if (udpHandoff) put("ip", "127.0.0.1")
+                        put("udp", udp)
+                        if (udp) put("ip", "127.0.0.1")
                         putJsonArray("users") {
                             add(
                                 buildJsonObject {
@@ -330,9 +412,9 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
                 },
             )
         }
-        if (udpHandoff) {
+        if (udp) {
             putJsonArray("outbounds") {
-                add(JsonObject(outbound + ("tag" to JsonPrimitive("warp"))))
+                addRoute(outbound, upstreamPort, true)
                 add(
                     buildJsonObject {
                         put("tag", "blocked")
@@ -365,6 +447,6 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
                     )
                 }
             }
-        } else putJsonArray("outbounds") { add(outbound) }
+        } else putJsonArray("outbounds") { addRoute(outbound, upstreamPort, false) }
     }
 }

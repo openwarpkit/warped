@@ -16,6 +16,7 @@ import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.model.normalized
 import org.openwarpkit.warped.model.validationError
 import org.openwarpkit.warped.subscription.Subscription
+import org.openwarpkit.warped.subscription.SubscriptionServer
 
 private val Protocol.outer: Protocol
     get() =
@@ -51,11 +52,13 @@ internal class ProfileDraft(
     original: WarpProfile?,
     val dnsOnly: Boolean,
     firstProfile: Boolean = false,
+    initialProtocol: Protocol = Protocol.MASQUE_H3,
 ) {
-    private val initial = original ?: WarpProfile(name = if (firstProfile) "WARP" else "")
+    private val initial =
+        original ?: WarpProfile(name = if (firstProfile) "WARP" else "", protocol = initialProtocol)
     val isNew = original == null
+    val dnsEditor = DnsEditor(initial.dns)
     val proxy = TextFieldState(initial.proxyUrl)
-    val token = TextFieldState(initial.accessToken)
 
     var profile by mutableStateOf(initial)
     var count by mutableStateOf(initial.manual.jc.toString())
@@ -65,28 +68,29 @@ internal class ProfileDraft(
     var saving by mutableStateOf<WarpProfile?>(null)
     var deleting by mutableStateOf(false)
     var preset by mutableStateOf<String?>(null)
-    var advanced by
-        mutableStateOf(
-            initial.sni.isNotBlank() ||
-                initial.ech ||
-                initial.verifyCertificate ||
-                initial.team.isNotBlank() ||
-                initial.nat64.isNotBlank(),
-        )
     private var directIp = initial.ip
     private val outerOptions = mutableMapOf<Protocol, OuterOptions>()
     private val innerEndpoints = mutableMapOf<Protocol, String>()
-    private val selectedServers = mutableMapOf<String, String>()
     private var goolNat64 = initial.nat64
 
     val dirty: Boolean
-        get() =
-            profile != initial ||
-                proxy.text.toString() != initial.proxyUrl ||
-                token.text.toString() != initial.accessToken ||
+        get() {
+            val current = profile
+            val direct = current.protocol.supportsHandoff && current.handshake == Handshake.DIRECT
+            val comparable =
+                if (direct)
+                    current.copy(
+                        region = initial.region,
+                        subscriptionId = initial.subscriptionId,
+                        serverId = initial.serverId,
+                    )
+                else current
+            return comparable != initial ||
+                (!direct && proxy.text.toString() != initial.proxyUrl) ||
                 count != initial.manual.jc.toString() ||
                 minimum != initial.manual.jmin.toString() ||
                 maximum != initial.manual.jmax.toString()
+        }
 
     val pending: Boolean
         get() = saving != null || deleting
@@ -109,11 +113,15 @@ internal class ProfileDraft(
             )
         previous.inner?.let { innerEndpoints[it] = profile.innerEndpoint }
         if (previous == Protocol.GOOL) goolNat64 = profile.nat64
+        val keepTls = previous.masque && protocol.masque
         val next =
             outerOptions[protocol.outer]
                 ?: OuterOptions(
-                    directIp,
-                    profile.noise.takeUnless { it == Noise.MANUAL } ?: Noise.OFF,
+                    ip = directIp,
+                    noise = profile.noise.takeUnless { it == Noise.MANUAL } ?: Noise.OFF,
+                    sni = if (keepTls) profile.sni else "",
+                    verifyCertificate = keepTls && profile.verifyCertificate,
+                    ech = keepTls && profile.ech,
                 )
         directIp = next.ip
         profile =
@@ -139,14 +147,18 @@ internal class ProfileDraft(
         profile = profile.copy(handshake = method, ip = ip)
     }
 
-    fun selectSubscription(source: Subscription) {
-        val old = profile.subscriptionId
-        if (old != null) profile.serverId?.let { selectedServers[old] = it }
+    fun selectServer(source: Subscription, server: SubscriptionServer): Boolean {
+        if (!profile.protocol.supportsHandoff || source.servers.none { it.id == server.id })
+            return false
+        if (profile.handshake == Handshake.DIRECT) directIp = profile.ip
         profile =
             profile.copy(
+                handshake = Handshake.SUBSCRIPTION,
+                ip = IpMode.IPV4,
                 subscriptionId = source.id,
-                serverId = selectedServers[source.id] ?: source.selectedId,
+                serverId = server.id,
             )
+        return true
     }
 
     fun usePreset(name: String?, manual: ManualSettings) {
@@ -177,7 +189,6 @@ internal class ProfileDraft(
             .copy(
                 manual = if (keep) manual else initial.manual,
                 proxyUrl = proxy.text.toString(),
-                accessToken = token.text.toString(),
             )
             .normalized()
     }
@@ -189,6 +200,7 @@ internal class ProfileDraft(
 
     fun error(state: WarpedState): ProfileError? {
         if (duplicate(state)) return ProfileError.NAME
+        if (dnsEditor.custom && profile.dns.isBlank()) return ProfileError.DNS
         candidate().validationError()?.let {
             if (it == ProfileError.SIZE && maximum.toIntOrNull() == null) return ProfileError.NOISE
             return it

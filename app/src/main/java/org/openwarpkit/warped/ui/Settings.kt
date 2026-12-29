@@ -6,6 +6,7 @@ import android.provider.Settings as AndroidSettings
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Dns
@@ -23,6 +24,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import org.openwarpkit.warped.R
@@ -31,6 +33,7 @@ import org.openwarpkit.warped.model.SplitMode
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpedActions
 import org.openwarpkit.warped.model.WarpedState
+import org.openwarpkit.warped.warped
 
 @Composable
 internal fun ColumnScope.Automation(state: WarpedState, actions: WarpedActions) {
@@ -99,6 +102,11 @@ internal fun ColumnScope.Settings(
 ) {
     val context = LocalContext.current
     val settings = state.settings
+    var showLog by rememberSaveable { mutableStateOf(false) }
+    if (showLog) {
+        ConnectionLogScreen(context.warped.log) { showLog = false }
+        return
+    }
     val split = SplitDraft(settings)
     var confirmKillSwitch by rememberSaveable { mutableStateOf(false) }
     var chooseDns by rememberSaveable { mutableStateOf(false) }
@@ -139,6 +147,13 @@ internal fun ColumnScope.Settings(
                 enabled = !state.busy,
                 onClick = onApps,
             )
+            LinkRow(
+                title = R.string.warped_log,
+                icon = Icons.AutoMirrored.Outlined.ReceiptLong,
+                modifier = Modifier.testTag("connection-log"),
+            ) {
+                showLog = true
+            }
             LinkRow(title = R.string.vpn_settings, icon = Icons.Outlined.Settings) {
                 val vpn = Intent(AndroidSettings.ACTION_VPN_SETTINGS)
                 val settingsIntent =

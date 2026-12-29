@@ -45,7 +45,8 @@ internal constructor(
                 else previous.selectedId?.takeIf { selected -> servers.any { it.id == selected } }
             val current =
                 Subscription(url?.toExternalForm(), servers, selectedId, System.currentTimeMillis())
-            if (previous == null) current else current.copy(id = previous.id)
+            if (previous == null) current
+            else current.copy(id = previous.id, entryProfileId = previous.entryProfileId)
         }
 
     suspend fun refresh(previous: Subscription): Subscription {

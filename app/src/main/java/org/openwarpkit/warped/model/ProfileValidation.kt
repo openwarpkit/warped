@@ -64,10 +64,7 @@ fun WarpProfile.validationError(): ProfileError? {
             return ProfileError.NAT64_IPV6
         }
     }
-    if (dns.isNotBlank()) {
-        val addresses = dns.split(',').map(String::trim)
-        if (addresses.size > 4 || addresses.any { !it.isIpLiteral() }) return ProfileError.DNS
-    }
+    if (!dns.validDns()) return ProfileError.DNS
 
     if (handshake != Handshake.DIRECT && (!protocol.supportsHandoff || ip != IpMode.IPV4)) {
         return ProfileError.HANDSHAKE
@@ -104,7 +101,7 @@ fun WarpProfile.normalized(): WarpProfile =
         name = name.trim(),
         group = group.trim(),
         endpoint = endpoint.trim(),
-        dns = dns.split(',').joinToString(",") { it.trim() },
+        dns = dns.normalizedDns(),
         region =
             if (
                 handshake == Handshake.PSIPHON ||
@@ -149,9 +146,6 @@ private fun validNat64(value: String): Boolean {
         ':' in address && address.isIpLiteral()
     }
 }
-
-fun WarpProfile.dnsAddresses(): List<String> =
-    if (dns.isBlank()) listOf("1.1.1.1", "1.0.0.1") else dns.split(',').map(String::trim)
 
 internal fun validProxy(url: String): Boolean {
     if (url.length !in 1..4096 || url.any { it.isWhitespace() || it.isISOControl() }) return false

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import org.openwarpkit.warped.control.ConnectionLog
 import org.openwarpkit.warped.control.SubscriptionRefresh
 import org.openwarpkit.warped.control.SubscriptionSchedule
 import org.openwarpkit.warped.control.WarpTile
@@ -39,6 +40,7 @@ internal inline fun MutableStateFlow<VpnStatus>.publish(
 }
 
 open class WarpedApplication : Application() {
+    val log = ConnectionLog()
     val repository by lazy { WarpRepository(this) }
     internal val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     internal val serviceLock = Mutex()

@@ -50,7 +50,7 @@
     <string name="back">Back</string>
     <string name="networks">Networks</string>
     <string name="no_network">No network connected</string>
-    <string name="dual_stack">Dual-stack</string>
+    <string name="dual_stack">IPv4 and IPv6</string>
     <string name="jc" translatable="false">Jc</string>
     <string name="jmin" translatable="false">Jmin</string>
     <string name="jmax" translatable="false">Jmax</string>

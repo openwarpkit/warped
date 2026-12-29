@@ -106,6 +106,7 @@ internal fun RowContent(
     subtitle: String? = null,
     icon: ImageVector? = null,
     subtitleMaxLines: Int = 2,
+    supporting: (@Composable () -> Unit)? = null,
     trailing: @Composable () -> Unit,
 ) {
     Row(
@@ -120,7 +121,9 @@ internal fun RowContent(
         if (icon != null) Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
-            if (!subtitle.isNullOrBlank()) {
+            if (supporting != null) {
+                supporting()
+            } else if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -137,17 +140,21 @@ internal fun RowContent(
 @Composable
 internal fun LinkRow(
     @StringRes title: Int,
+    modifier: Modifier = Modifier,
     subtitle: String? = null,
     icon: ImageVector? = null,
     enabled: Boolean = true,
+    supporting: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     RowContent(
         title = stringResource(title),
         subtitle = subtitle,
         icon = icon,
+        supporting = supporting,
         modifier =
-            Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            modifier
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .alpha(if (enabled) 1f else 0.5f),
     ) {
         Icon(
@@ -327,6 +334,7 @@ internal fun SensitiveField(
 ) {
     var reveal by remember(input) { mutableStateOf(false) }
     LifecycleResumeEffect(input) { onPauseOrDispose { reveal = false } }
+    if (reveal) ProtectEditorWindow()
     OutlinedSecureTextField(
         state = input,
         label = { Text(stringResource(label)) },

@@ -15,7 +15,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ManageSearch
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandMore
@@ -58,20 +57,18 @@ import org.openwarpkit.warped.model.Scan
 import org.openwarpkit.warped.model.WarpedActions
 import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.model.validationError
-import org.openwarpkit.warped.ui.common.banner.InfoNotice
 
 private const val HANDSHAKE_SECTION = 1
 private const val NOISE_SECTION = 2
 private const val NETWORK_SECTION = 3
-private const val ADVANCED_SECTION = 4
+internal val httpProtocols = listOf(Protocol.MASQUE_H3, Protocol.MASQUE_H2)
 
 @Composable
 internal fun ColumnScope.ProfileEditor(
     draft: ProfileDraft,
     state: WarpedState,
     actions: WarpedActions,
-    onAddSource: () -> Unit,
-    onServers: (String) -> Unit,
+    onChooseServer: () -> Unit,
     onBack: () -> Unit,
 ) {
     val list =
@@ -85,7 +82,6 @@ internal fun ColumnScope.ProfileEditor(
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val profile = draft.profile
     val error = if (draft.attempted) draft.error(state) else null
-    if (profile.handshake == Handshake.PROXY || draft.advanced) ProtectEditorWindow()
     val back: () -> Unit = {
         if (!draft.pending) {
             if (draft.dirty) confirmDiscard = true else onBack()
@@ -114,15 +110,12 @@ internal fun ColumnScope.ProfileEditor(
                     ProfileError.NAME -> 0
                     ProfileError.ENDPOINT,
                     ProfileError.SAME_ENDPOINT,
+                    ProfileError.NAT64,
+                    ProfileError.NAT64_IPV6,
+                    ProfileError.ADVANCED,
                     ProfileError.DNS -> NETWORK_SECTION
                     ProfileError.NOISE,
                     ProfileError.SIZE -> NOISE_SECTION
-                    ProfileError.NAT64,
-                    ProfileError.NAT64_IPV6,
-                    ProfileError.ADVANCED -> {
-                        draft.advanced = true
-                        ADVANCED_SECTION
-                    }
                     else -> HANDSHAKE_SECTION
                 }
             scope.launch { list.animateScrollToItem(if (draft.dnsOnly) 0 else section) }
@@ -172,18 +165,25 @@ internal fun ColumnScope.ProfileEditor(
         }
         item {
             IdentityFields(draft, state, error)
-            ChoiceRow(
-                title = R.string.protocol,
-                value = profile.protocol,
-                options = Protocol.entries,
-                label = { it.label },
-                icon = Icons.Outlined.Tune,
-                onChange = draft::selectProtocol,
-            )
+            if (profile.protocol in httpProtocols) {
+                ChoiceRow(
+                    title = R.string.protocol,
+                    value = profile.protocol,
+                    options = httpProtocols,
+                    label = {
+                        stringResource(
+                            if (it == Protocol.MASQUE_H3) R.string.warped_http3
+                            else R.string.warped_http2,
+                        )
+                    },
+                    icon = Icons.Outlined.Tune,
+                    onChange = draft::selectProtocol,
+                )
+            }
         }
         item {
             if (profile.protocol.supportsHandoff) {
-                HandshakeFields(draft, state, error, onAddSource, onServers)
+                HandshakeFields(draft, state, error, onChooseServer)
             } else if (profile.protocol == Protocol.MASQUE_H2) {
                 ChoiceRow(
                     title = R.string.warped_carrier,
@@ -204,10 +204,10 @@ internal fun ColumnScope.ProfileEditor(
                     PsiphonRegion(draft, error, optional = true)
                 }
             }
+            if (!profile.protocol.multihop) EntryTunnelField(draft, state)
         }
         item { NoiseFields(draft, state, actions, error) }
         item { NetworkFields(draft, error) }
-        item { AdvancedFields(draft, error) }
         if (!draft.isNew) {
             item {
                 Spacer(Modifier.height(16.dp))
@@ -337,6 +337,16 @@ private fun NetworkFields(draft: ProfileDraft, error: ProfileError?) {
     ) {
         draft.profile = profile.copy(ip = it)
     }
+    Text(
+        text =
+            stringResource(
+                if (profile.handshake == Handshake.DIRECT) R.string.warped_ip_mode_help
+                else R.string.warped_ip_mode_ipv4_only,
+            ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
+    )
     FormField(
         label = if (profile.protocol.multihop) R.string.warped_outer_server else R.string.endpoint,
         modifier = Modifier.testTag("endpoint"),
@@ -358,6 +368,8 @@ private fun NetworkFields(draft: ProfileDraft, error: ProfileError?) {
             error =
                 when {
                     error == ProfileError.SAME_ENDPOINT -> R.string.warped_distinct_servers
+                    error == ProfileError.NAT64_IPV6 -> R.string.warped_nat64_ipv6
+                    error == ProfileError.NAT64 -> R.string.warped_invalid_nat64
                     innerError -> R.string.config_error
                     else -> null
                 },
@@ -376,98 +388,12 @@ private fun NetworkFields(draft: ProfileDraft, error: ProfileError?) {
             draft.profile = profile.copy(scan = it)
         }
     }
+    if (profile.protocol.masque) SniField(draft, error)
     DnsField(draft, error)
 }
 
 @Composable
-private fun DnsField(draft: ProfileDraft, error: ProfileError?) {
-    FormField(
-        label = R.string.dns_servers,
-        value = draft.profile.dns,
-        error = R.string.dns_error_invalid_ip_or_host.takeIf { error == ProfileError.DNS },
-        hint = stringResource(R.string.comma_separated),
-        keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri),
-    ) {
-        draft.profile = draft.profile.copy(dns = it)
-    }
-}
-
-@Composable
-private fun HandshakeFields(
-    draft: ProfileDraft,
-    state: WarpedState,
-    error: ProfileError?,
-    onAddSource: () -> Unit,
-    onServers: (String) -> Unit,
-) {
-    val profile = draft.profile
-    ChoiceRow(
-        title = R.string.warped_handshake,
-        value = profile.handshake,
-        options = Handshake.entries,
-        icon = Icons.Outlined.HandshakeIcon,
-        label = {
-            when (it) {
-                Handshake.DIRECT -> stringResource(R.string.warped_direct)
-                Handshake.PSIPHON -> "Psiphon"
-                Handshake.PROXY -> stringResource(R.string.proxy)
-                Handshake.SUBSCRIPTION -> stringResource(R.string.warped_subscriptions)
-            }
-        },
-        onChange = draft::selectHandshake,
-    )
-    if (error == ProfileError.HANDSHAKE) FormError(R.string.config_error)
-    when (profile.handshake) {
-        Handshake.DIRECT -> Unit
-        Handshake.PSIPHON -> PsiphonRegion(draft, error, optional = false)
-        Handshake.PROXY ->
-            SensitiveField(
-                label = R.string.warped_proxy_url,
-                input = draft.proxy,
-                modifier = Modifier.formField(),
-                error = R.string.warped_invalid_proxy.takeIf { error == ProfileError.PROXY },
-            )
-        Handshake.SUBSCRIPTION -> {
-            val selected = state.subscriptions.find { it.id == profile.subscriptionId }
-            if (state.subscriptions.isNotEmpty()) {
-                ChoiceRow(
-                    title = R.string.warped_subscriptions,
-                    value = selected,
-                    options = state.subscriptions,
-                    label = { it.publicName() },
-                    onChange = draft::selectSubscription,
-                )
-            }
-            if (selected != null) {
-                LinkRow(
-                    title = R.string.warped_server,
-                    subtitle =
-                        selected.servers.find { it.id == profile.serverId }?.publicName()
-                            ?: stringResource(R.string.not_set),
-                    enabled = !state.busy && selected.servers.isNotEmpty(),
-                ) {
-                    onServers(selected.id)
-                }
-            }
-            if (
-                error == ProfileError.SERVER ||
-                    (profile.serverId != null && profile.missingServer(state))
-            )
-                FormError(R.string.warped_select_server)
-            TextButton(onClick = onAddSource, modifier = Modifier.padding(horizontal = 12.dp)) {
-                Icon(Icons.Outlined.Add, null)
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.warped_add_subscription))
-            }
-        }
-    }
-    if (profile.handshake != Handshake.DIRECT) {
-        InfoNotice(title = stringResource(R.string.warped_handshake_only))
-    }
-}
-
-@Composable
-private fun PsiphonRegion(draft: ProfileDraft, error: ProfileError?, optional: Boolean) {
+internal fun PsiphonRegion(draft: ProfileDraft, error: ProfileError?, optional: Boolean) {
     FormField(
         label = R.string.warped_region,
         modifier = Modifier.testTag("region"),

@@ -1,9 +1,9 @@
 package org.openwarpkit.warped.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +16,7 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
@@ -54,8 +55,10 @@ import java.util.Date
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import org.openwarpkit.warped.R
+import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.ImportedSource
 import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpedActions
 import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.subscription.Subscription
@@ -91,57 +94,139 @@ internal class SubscriptionDraft {
     }
 }
 
+internal class ProviderSelection(
+    val profile: WarpProfile,
+    val onBack: () -> Unit,
+    val onPsiphon: (String) -> Unit,
+)
+
+private enum class SourceStep {
+    PICK,
+    PSIPHON,
+}
+
 @Composable
-internal fun ColumnScope.Subscriptions(
+internal fun Subscriptions(
     state: WarpedState,
     actions: WarpedActions,
     onAdd: () -> Unit,
     onServers: (String, Boolean) -> Unit,
+    selection: ProviderSelection? = null,
 ) {
-    Header(R.string.warped_subscriptions) {
-        if (state.subscriptions.isNotEmpty()) {
-            IconButton(enabled = !state.busy, onClick = onAdd) {
-                Icon(Icons.Outlined.Add, stringResource(R.string.warped_add_subscription))
-            }
+    val regions =
+        remember(state.settings.psiphonRegions, selection?.profile) {
+            val active = selection?.profile?.takeIf { it.handshake == Handshake.PSIPHON }?.region
+            psiphonChoices(state.settings.psiphonRegions, active)
         }
-    }
-    if (state.subscriptions.isEmpty()) {
-        Column(
-            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
+    val empty = state.subscriptions.isEmpty() && regions.isEmpty()
+    var step by rememberSaveable { mutableStateOf<SourceStep?>(null) }
+    val newSource = { step = SourceStep.PICK }
+    if (selection != null) BackHandler(onBack = selection.onBack)
+    Column(
+        modifier =
+            Modifier.fillMaxSize()
+                .then(
+                    if (selection == null) Modifier else Modifier.testTag("provider-page"),
+                ),
+    ) {
+        Header(
+            title =
+                if (selection == null) R.string.warped_subscriptions else R.string.warped_provider,
+            onBack = selection?.onBack,
         ) {
-            EmptyStateHeader(
-                icon = rememberVectorPainter(Icons.Outlined.Dns),
-                title = stringResource(R.string.warped_no_servers),
-                message = stringResource(R.string.warped_handshake_only),
-            )
-            Button(
-                onClick = onAdd,
-                enabled = !state.busy,
-                colors = ButtonDefaults.filledTonalButtonColors(),
-            ) {
-                Text(stringResource(R.string.warped_add_subscription))
-            }
-        }
-        return
-    }
-    LazyColumn(Modifier.weight(1f).imePadding()) {
-        item {
-            InfoNotice(title = stringResource(R.string.warped_handshake_only))
-            if (state.subscriptions.any { it.url != null }) {
-                ToggleRow(
-                    title = R.string.warped_refresh_automatically,
-                    value = state.settings.refreshSubscriptions,
+            if (!empty) {
+                IconButton(
                     enabled = !state.busy,
+                    modifier = Modifier.testTag("source-add"),
+                    onClick = newSource,
                 ) {
-                    actions.saveSettings(state.settings.copy(refreshSubscriptions = it))
+                    Icon(Icons.Outlined.Add, stringResource(R.string.add))
                 }
             }
         }
-        items(state.subscriptions, key = { it.id }) { source ->
-            SourceRow(source, state, actions, onServers)
+        if (empty) {
+            Column(
+                modifier =
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
+            ) {
+                EmptyStateHeader(
+                    icon = rememberVectorPainter(Icons.Outlined.Dns),
+                    title = stringResource(R.string.warped_no_servers),
+                    message = stringResource(R.string.warped_handshake_only),
+                )
+                Button(
+                    onClick = newSource,
+                    enabled = !state.busy,
+                    modifier = Modifier.testTag("source-add"),
+                    colors = ButtonDefaults.filledTonalButtonColors(),
+                ) {
+                    Icon(Icons.Outlined.Add, null)
+                    Text(stringResource(R.string.add), modifier = Modifier.padding(start = 8.dp))
+                }
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f).imePadding()) {
+                item {
+                    InfoNotice(title = stringResource(R.string.warped_handshake_only))
+                    if (selection == null && state.subscriptions.any { it.url != null }) {
+                        ToggleRow(
+                            title = R.string.warped_refresh_automatically,
+                            value = state.settings.refreshSubscriptions,
+                            enabled = !state.busy,
+                        ) {
+                            actions.saveSettings(state.settings.copy(refreshSubscriptions = it))
+                        }
+                    }
+                }
+                items(regions, key = { "psiphon:$it" }) { code ->
+                    PsiphonSourceRow(code, state, actions, selection)
+                }
+                items(state.subscriptions, key = { it.id }) { source ->
+                    SourceRow(source, state, actions, onServers, selection)
+                    if (selection == null) {
+                        SubscriptionEntryField(source, state, actions)
+                    }
+                }
+            }
         }
+    }
+    when (step) {
+        null -> Unit
+        SourceStep.PICK ->
+            ChoiceDialog(
+                title = R.string.add,
+                labels =
+                    listOf(
+                        stringResource(R.string.warped_add_subscription),
+                        stringResource(R.string.warped_add_psiphon),
+                    ),
+                selected = -1,
+                onDismiss = { step = null },
+            ) { index ->
+                if (index == 0) {
+                    step = null
+                    onAdd()
+                } else {
+                    step = SourceStep.PSIPHON
+                }
+            }
+        SourceStep.PSIPHON ->
+            AddPsiphonDialog(
+                busy = state.busy,
+                onDismiss = { step = null },
+                onSave = { country ->
+                    step = null
+                    if (country !in state.settings.psiphonRegions) {
+                        actions.saveSettings(
+                            state.settings.copy(
+                                psiphonRegions = state.settings.psiphonRegions + country,
+                            ),
+                        )
+                    }
+                },
+            )
     }
 }
 
@@ -151,23 +236,51 @@ private fun SourceRow(
     state: WarpedState,
     actions: WarpedActions,
     onServers: (String, Boolean) -> Unit,
+    selection: ProviderSelection?,
 ) {
     val busy = state.busy
-    var deleting by rememberSaveable { mutableStateOf(false) }
     val name = remember(source) { source.publicName() }
+    val direct = source.servers.singleOrNull()?.takeIf { source.url == null }
+    val title =
+        if (direct != null) name
+        else stringResource(R.string.group_with_count, name, source.servers.size)
+    val open =
+        Modifier.testTag("provider-${source.id}").clickable(
+            enabled = !busy,
+            role = Role.Button,
+            onClickLabel = stringResource(R.string.warped_server),
+        ) {
+            onServers(source.id, false)
+        }
+    if (selection != null) {
+        val profile = selection.profile
+        val current =
+            profile.handshake == Handshake.SUBSCRIPTION && profile.subscriptionId == source.id
+        val subtitle =
+            when {
+                direct != null -> direct.protocol.uppercase()
+                current -> source.servers.firstOrNull { it.id == profile.serverId }?.publicName()
+                else -> null
+            }
+        RowContent(title = title, subtitle = subtitle, modifier = open) {
+            Icon(
+                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    var deleting by rememberSaveable { mutableStateOf(false) }
     val updated =
         remember(source.updatedAt) {
             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 .format(Date(source.updatedAt))
         }
-    val direct = source.servers.singleOrNull()?.takeIf { source.url == null }
     val server =
         direct?.protocol?.uppercase()
             ?: source.selected?.publicName()
             ?: stringResource(R.string.warped_select_server)
-    val title =
-        if (direct != null) name
-        else stringResource(R.string.group_with_count, name, source.servers.size)
     Row(
         modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -176,13 +289,7 @@ private fun SourceRow(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier =
                 Modifier.weight(1f)
-                    .clickable(
-                        enabled = !busy,
-                        role = Role.Button,
-                        onClickLabel = stringResource(R.string.warped_server),
-                    ) {
-                        onServers(source.id, false)
-                    }
+                    .then(open)
                     .padding(start = 20.dp, top = 20.dp, bottom = 20.dp, end = 8.dp),
         ) {
             Text(

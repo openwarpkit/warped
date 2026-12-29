@@ -57,6 +57,7 @@ private fun nativeError(code: Long) =
         11L -> "CORE_EXIT_LOCATION"
         12L -> "CORE_TOR"
         13L -> "INVALID_NOISE"
+        15L -> "CORE_DNS"
         else -> "CORE_FAILED"
     }
 
@@ -77,6 +78,22 @@ internal fun decodeSnapshot(values: LongArray): EngineSnapshot {
         uploaded = values[2].coerceAtLeast(0),
         downloaded = values[3].coerceAtLeast(0),
         error = if (state == EngineState.FAILED) nativeError(values[4]) else null,
+        event =
+            if (state == EngineState.FAILED) null
+            else
+                when (values[4]) {
+                    15L -> "DNS_FAILED"
+                    16L -> "REGISTERING"
+                    17L -> "SCANNING"
+                    18L -> "HANDSHAKE"
+                    19L -> "NO_ENDPOINT"
+                    20L -> "GATEWAY_TIMEOUT"
+                    21L -> "CORE_MASQUE"
+                    22L -> "CORE_WIREGUARD"
+                    23L -> "HANDSHAKE_REPLY"
+                    24L -> "HANDOFF_FAILED"
+                    else -> null
+                },
     )
 }
 

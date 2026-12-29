@@ -27,16 +27,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -57,14 +60,17 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import org.openwarpkit.warped.R
 import org.openwarpkit.warped.model.Carrier
 import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Handshake
+import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
@@ -83,24 +89,71 @@ internal val Protocol.label: String
             Protocol.MIM -> "MiM"
         }
 
+internal fun WarpProfile.protocolLabel(amnezia: String): String =
+    if (protocol == Protocol.WIREGUARD && noise != Noise.OFF) amnezia else protocol.label
+
+@Composable
+private fun AddTunnelDialog(
+    enabled: Boolean,
+    onDismiss: () -> Unit,
+    onAdd: (Protocol) -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
+                Text(
+                    text = stringResource(R.string.add_tunnel),
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier =
+                        Modifier.padding(horizontal = 20.dp, vertical = 12.dp).semantics {
+                            heading()
+                        },
+                )
+                RowContent(
+                    title = stringResource(R.string.warped_masque),
+                    icon = Icons.Outlined.Cloud,
+                    modifier =
+                        Modifier.clickable(enabled = enabled, role = Role.Button) {
+                            onAdd(Protocol.MASQUE_H3)
+                        },
+                ) {}
+                RowContent(
+                    title = stringResource(R.string.warped_amneziawg),
+                    icon = Icons.Outlined.Shield,
+                    modifier =
+                        Modifier.clickable(enabled = enabled, role = Role.Button) {
+                            onAdd(Protocol.WIREGUARD)
+                        },
+                ) {}
+            }
+        }
+    }
+}
+
 @Composable
 internal fun ColumnScope.Tunnels(
     state: WarpedState,
     actions: WarpedActions,
     onEdit: (WarpProfile) -> Unit,
-    onAdd: () -> Unit,
+    onAdd: (Protocol) -> Unit,
 ) {
     var searching by rememberSaveable { mutableStateOf(false) }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    val openAdd = { adding = true }
+    val amnezia = stringResource(R.string.warped_amneziawg)
     var query by rememberSaveable { mutableStateOf("") }
     var collapsed by rememberSaveable { mutableStateOf(emptyList<String>()) }
     val search = query.trim()
     val groups =
-        remember(state.profiles, search) {
+        remember(state.profiles, search, amnezia) {
             state.profiles
                 .filter {
                     it.name.contains(search, ignoreCase = true) ||
                         it.group.contains(search, ignoreCase = true) ||
-                        it.protocol.label.contains(search, ignoreCase = true)
+                        it.protocolLabel(amnezia).contains(search, ignoreCase = true)
                 }
                 .groupBy { it.group }
         }
@@ -108,6 +161,12 @@ internal fun ColumnScope.Tunnels(
     BackHandler(enabled = searching) {
         searching = false
         query = ""
+    }
+    if (adding) {
+        AddTunnelDialog(enabled = !state.busy, onDismiss = { adding = false }) {
+            adding = false
+            onAdd(it)
+        }
     }
 
     Header(R.string.tunnels) {
@@ -121,7 +180,7 @@ internal fun ColumnScope.Tunnels(
                 if (searching) Icon(Icons.Outlined.Close, stringResource(R.string.clear))
                 else Icon(Icons.Outlined.Search, stringResource(R.string.search))
             }
-            IconButton(onClick = onAdd, enabled = !state.busy) {
+            IconButton(onClick = openAdd, enabled = !state.busy) {
                 Icon(Icons.Outlined.Add, stringResource(R.string.add_tunnel))
             }
         }
@@ -141,7 +200,7 @@ internal fun ColumnScope.Tunnels(
             )
             Spacer(Modifier.height(24.dp))
             Button(
-                onClick = onAdd,
+                onClick = openAdd,
                 enabled = !state.busy,
                 colors = ButtonDefaults.filledTonalButtonColors(),
             ) {
@@ -196,6 +255,7 @@ internal fun ColumnScope.Tunnels(
                     items(profiles, key = { it.id }) { profile ->
                         TunnelRow(
                             profile = profile,
+                            protocol = profile.protocolLabel(amnezia),
                             control = profile.control(state),
                             isDefault = profile.id == state.settings.defaultId,
                             downloaded = state.downloaded,
@@ -238,6 +298,21 @@ private fun FolderRow(
     }
 }
 
+internal fun WarpProfile.handshakeServerLabel(state: WarpedState): String? {
+    val source = state.subscriptions.firstOrNull { it.id == subscriptionId } ?: return null
+    val server = source.servers.firstOrNull { it.id == serverId }?.publicName() ?: return null
+    val provider = source.publicName()
+    return if (provider.isBlank() || provider == server) server else "$provider • $server"
+}
+
+internal val WarpProfile.psiphonCountry: String?
+    get() =
+        when {
+            protocol.supportsHandoff && handshake == Handshake.PSIPHON -> region
+            protocol == Protocol.MASQUE_H2 && carrier == Carrier.PSIPHON -> region
+            else -> null
+        }?.takeIf { it.isNotBlank() }
+
 @Composable
 private fun WarpProfile.handshakeLabel(state: WarpedState): String? {
     if (protocol == Protocol.MASQUE_H2) {
@@ -250,23 +325,18 @@ private fun WarpProfile.handshakeLabel(state: WarpedState): String? {
     if (!protocol.supportsHandoff) return null
     val method =
         when (handshake) {
-            Handshake.DIRECT -> stringResource(R.string.warped_direct)
-            Handshake.PSIPHON ->
-                listOf("Psiphon", region).filter(String::isNotBlank).joinToString(" · ")
+            Handshake.DIRECT -> return null
+            Handshake.PSIPHON -> "Psiphon"
             Handshake.PROXY -> stringResource(R.string.proxy)
-            Handshake.SUBSCRIPTION ->
-                state.subscriptions
-                    .firstOrNull { it.id == subscriptionId }
-                    ?.servers
-                    ?.firstOrNull { it.id == serverId }
-                    ?.publicName() ?: stringResource(R.string.warped_subscriptions)
+            Handshake.SUBSCRIPTION -> handshakeServerLabel(state) ?: return null
         }
-    return stringResource(R.string.warped_handshake) + " · " + method
+    return stringResource(R.string.warped_handshake_prefix) + " " + method
 }
 
 @Composable
 private fun TunnelRow(
     profile: WarpProfile,
+    protocol: String,
     control: TunnelControl,
     isDefault: Boolean,
     downloaded: Long,
@@ -353,17 +423,15 @@ private fun TunnelRow(
                     }
                 }
                 Text(
-                    text = profile.protocol.label,
+                    text = protocol,
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurfaceVariant,
                 )
                 if (handshake != null) {
-                    Text(
+                    HandshakeValue(
                         text = handshake,
+                        country = profile.psiphonCountry,
                         style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (phase != Phase.IDLE || control.issue != null) {

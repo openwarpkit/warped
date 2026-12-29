@@ -1,28 +1,16 @@
 package org.openwarpkit.warped
 
+import android.view.WindowManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasScrollToIndexAction
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performScrollToNode
-import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.BeforeClass
 import org.junit.Rule
@@ -34,8 +22,8 @@ import org.openwarpkit.warped.model.ManualSettings
 import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
+import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.storage.WarpRepository
-import org.openwarpkit.warped.ui.label
 
 @RunWith(AndroidJUnit4::class)
 class OfflineModesEditorTest {
@@ -82,7 +70,45 @@ class OfflineModesEditorTest {
         }
     }
 
-    private fun protocol(mode: Protocol) = choose(R.string.protocol, mode.label)
+    private fun httpVersion(label: Int) {
+        tap(hasText(string(R.string.protocol)))
+        val choice = hasAnyAncestor(isDialog())
+        awaitNode(hasText(string(R.string.warped_http3)) and choice)
+        compose
+            .onAllNodes(choice and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
+            .assertCountEquals(2)
+        for (item in listOf(R.string.warped_http3, R.string.warped_http2)) {
+            compose.onNode(hasText(string(item)) and choice).assertIsDisplayed()
+        }
+        for (excluded in
+            listOf("MASQUE HTTP/3", "MASQUE HTTP/2", "WireGuard", "Gool", "Gool Classic", "MiM")) {
+            compose.onNode(hasText(excluded) and choice).assertDoesNotExist()
+        }
+        compose
+            .onNode(hasText(string(label)) and choice)
+            .performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitUntil(timeoutMillis = 10_000) {
+            compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty()
+        }
+        show(hasText(string(label)))
+    }
+
+    private fun pickNewTunnel(option: Int, empty: Boolean) {
+        val title = string(R.string.add_tunnel)
+        val action = if (empty) hasText(title) else hasContentDescription(title)
+        awaitNode(action and isEnabled())
+        compose.onNode(action).performClick()
+        val dialog = hasAnyAncestor(isDialog())
+        awaitNode(hasText(string(R.string.warped_masque)) and dialog)
+        compose.onNodeWithTag("tunnel_name").assertDoesNotExist()
+        compose.onAllNodes(dialog and hasClickAction()).assertCountEquals(2)
+        for (label in listOf(R.string.warped_masque, R.string.warped_amneziawg)) {
+            compose.onNode(hasText(string(label)) and dialog).assertIsDisplayed()
+        }
+        compose.onNode(hasText(string(option)) and dialog).performClick()
+        awaitNode(hasTestTag("tunnel_name"))
+        compose.onNode(isDialog()).assertDoesNotExist()
+    }
 
     private fun field(tag: String, expected: String) {
         show(hasTestTag(tag))
@@ -113,6 +139,7 @@ class OfflineModesEditorTest {
         val matcher = hasText(string(message))
         awaitNode(matcher)
         compose.waitForIdle()
+        show(matcher)
         compose.onNode(matcher).assertIsDisplayed()
     }
 
@@ -124,56 +151,113 @@ class OfflineModesEditorTest {
         assertEquals(expected, saved.profiles.single { it.id == expected.id })
         compose.activityRule.scenario.recreate()
         open(expected.name)
-        show(hasText(expected.protocol.label))
+        when (expected.protocol) {
+            Protocol.MASQUE_H3 -> show(hasText(string(R.string.warped_http3)))
+            Protocol.MASQUE_H2 -> show(hasText(string(R.string.warped_http2)))
+            else -> compose.onNodeWithText(string(R.string.protocol)).assertDoesNotExist()
+        }
     }
 
-    private fun edit(profile: WarpProfile, block: () -> Unit) {
+    private fun isolated(data: WarpData = WarpData(), block: (WarpRepository) -> Unit) {
         val app = compose.activity.warped
         val repo = app.repository
         val saved = runBlocking { repo.read() }
         check(!saved.settings.autoConnect && !saved.settings.killSwitch && !app.serviceRunning)
         try {
-            runBlocking { repo.change { it.save(profile) } }
-            open(profile.name)
-            block()
+            runBlocking { repo.change { data } }
+            block(repo)
             assertFalse(app.serviceRunning)
             requireOfflineEmulator(app)
         } finally {
-            runBlocking { repo.change { it.removeProfile(profile.id) } }
+            runBlocking { repo.change { saved } }
         }
     }
 
-    private fun gool() =
+    private fun edit(profile: WarpProfile, block: () -> Unit) =
+        isolated(WarpData().save(profile)) {
+            open(profile.name)
+            block()
+        }
+
+    private fun ordinaryScreenCanBeCaptured() {
+        compose.waitForIdle()
+        val window = compose.activity.window
+        val flags = compose.runOnIdle { window.attributes.flags }
+        assertEquals(0, flags and WindowManager.LayoutParams.FLAG_SECURE)
+        val screen = compose.onRoot().captureToImage()
+        assertTrue(screen.width > 0 && screen.height > 0)
+    }
+
+    private fun legacy(mode: Protocol) =
         WarpProfile(
-            name = "Gool ${UUID.randomUUID().toString().take(8)}",
-            protocol = Protocol.GOOL,
+            name = "Existing",
+            protocol = mode,
             endpoint = "192.0.2.10:443",
             innerEndpoint = "192.0.2.11:2408",
-            nat64 = "off",
-            handshake = Handshake.PSIPHON,
-            region = "DE",
-            sni = "edge.example.org",
-            verifyCertificate = true,
+            nat64 = if (mode == Protocol.GOOL) "GB" else "",
+            sni = if (mode == Protocol.GOOL_CLASSIC) "" else "edge.example.org",
+            verifyCertificate = mode != Protocol.GOOL_CLASSIC,
         )
 
     @Test
+    fun bothAddButtonsChooseTheTunnelFamilyAndSaveTheRightType() = isolated { repo ->
+        awaitNode(hasText(string(R.string.no_tunnels_yet)))
+        pickNewTunnel(R.string.warped_amneziawg, empty = true)
+        compose.onNodeWithText(string(R.string.protocol)).assertDoesNotExist()
+        compose.onNodeWithText(string(R.string.warped_handshake)).assertDoesNotExist()
+        replace("tunnel_name", "A")
+        save()
+        awaitNode(hasContentDescription("A"))
+        compose.onNodeWithText(string(R.string.warped_amneziawg)).assertIsDisplayed()
+        val wg = runBlocking { repo.read().profiles.single() }
+        assertEquals(Protocol.WIREGUARD, wg.protocol)
+        assertTrue(wg.noise != Noise.OFF)
+
+        open(wg.name)
+        choose(R.string.warped_obfuscation, "off")
+        save()
+        awaitNode(hasContentDescription("A"))
+        compose.onNodeWithText("WireGuard").assertIsDisplayed()
+        compose.onNodeWithText(string(R.string.warped_amneziawg)).assertDoesNotExist()
+        assertEquals(Noise.OFF, runBlocking { repo.read().profiles.single().noise })
+
+        pickNewTunnel(R.string.warped_masque, empty = false)
+        show(hasText(string(R.string.warped_http3)))
+        show(hasText(string(R.string.warped_ip_mode_help)))
+        compose.onNodeWithText(string(R.string.warped_ip_mode)).assertIsEnabled()
+        replace("tunnel_name", "B")
+        httpVersion(R.string.warped_http2)
+        show(hasText(string(R.string.warped_carrier)))
+        httpVersion(R.string.warped_http3)
+        show(hasText(string(R.string.warped_handshake)))
+        save()
+        awaitNode(hasContentDescription("B"))
+        assertEquals(Protocol.MASQUE_H3, runBlocking { repo.read().profiles.last().protocol })
+        compose
+            .onNode(hasText(string(R.string.warped_handshake_prefix), substring = true))
+            .assertDoesNotExist()
+        compose.onNodeWithText(string(R.string.warped_direct)).assertDoesNotExist()
+    }
+
+    @Test
     fun psiphonCarrierSavesAnExplicitRegionAndCanReturnToAutomatic() {
-        val profile = gool()
+        val profile = WarpProfile(name = "A", handshake = Handshake.PSIPHON, region = "DE")
         edit(profile) {
-            protocol(Protocol.MASQUE_H2)
+            show(hasText(string(R.string.warped_ip_mode_ipv4_only)))
+            compose.onNodeWithText(string(R.string.warped_ip_mode)).assertIsNotEnabled()
+            httpVersion(R.string.warped_http2)
             choose(R.string.warped_carrier, "Psiphon")
             field("region", "")
             replace("region", "gb")
             field("region", "GB")
-            protocol(Protocol.MASQUE_H3)
-            field("region", "DE")
-            protocol(Protocol.MASQUE_H2)
+            httpVersion(R.string.warped_http3)
+            show(hasText(string(R.string.warped_handshake)))
+            httpVersion(R.string.warped_http2)
             field("region", "GB")
             val h2 =
-                WarpProfile(
-                    id = profile.id,
-                    name = profile.name,
+                profile.copy(
                     protocol = Protocol.MASQUE_H2,
+                    handshake = Handshake.DIRECT,
                     carrier = Carrier.PSIPHON,
                     region = "GB",
                 )
@@ -186,91 +270,114 @@ class OfflineModesEditorTest {
     }
 
     @Test
-    fun goolToMimPreservesHandoffAndShowsConflictBeforeSaving() {
-        val profile = gool()
+    fun sniRemainsEditableWithoutExposingSavedSecretsOrBlockingScreenshots() {
+        val profile =
+            WarpProfile(
+                name = "TLS",
+                team = "example",
+                accessToken = "hidden-test-credential",
+                sni = "edge.example.org",
+                ech = true,
+                verifyCertificate = true,
+            )
         edit(profile) {
-            protocol(Protocol.MASQUE_H2)
-            choose(R.string.warped_carrier, "Tor")
-            protocol(Protocol.GOOL)
-            field("region", "DE")
-            field("inner_endpoint", profile.innerEndpoint)
-            protocol(Protocol.MIM)
+            field("SNI", profile.sni)
+            for (id in
+                listOf(
+                    R.string.advanced,
+                    R.string.warped_team,
+                    R.string.warped_token,
+                    R.string.warped_verify_certificate,
+                )) {
+                compose.onNodeWithText(string(id)).assertDoesNotExist()
+            }
+            compose
+                .onNodeWithText(profile.accessToken, substring = true, useUnmergedTree = true)
+                .assertDoesNotExist()
+            ordinaryScreenCanBeCaptured()
+            replace("SNI", "bad host")
+            assertSaveError(R.string.config_error)
+            replace("SNI", "updated.example.org")
+            val saved = profile.copy(sni = "updated.example.org")
+            saveAndReopen(saved)
+            field("SNI", saved.sni)
+            ordinaryScreenCanBeCaptured()
+        }
+    }
+
+    @Test
+    fun proxySecretOnlyPreventsScreenshotsWhileRevealed() {
+        val profile =
+            WarpProfile(
+                name = "Local",
+                handshake = Handshake.PROXY,
+                proxyUrl = "socks5://fixture:demo@127.0.0.1:1080",
+            )
+        edit(profile) {
+            val reveal = hasContentDescription(string(R.string.toggle_sensitive_data_visibility))
+            show(reveal)
+            ordinaryScreenCanBeCaptured()
+            val window = compose.activity.window
+            compose.onNode(reveal).assertIsEnabled().performClick()
+            val revealedFlags = compose.runOnIdle { window.attributes.flags }
+            assertTrue(revealedFlags and WindowManager.LayoutParams.FLAG_SECURE != 0)
+            compose.onNode(reveal).performClick()
+            ordinaryScreenCanBeCaptured()
+        }
+    }
+
+    @Test
+    fun existingMimKeepsBothEndpointsAndRejectsConflicts() {
+        val profile = legacy(Protocol.MIM)
+        edit(profile) {
+            compose.onNodeWithText(string(R.string.protocol)).assertDoesNotExist()
             field("endpoint", profile.endpoint)
-            field("inner_endpoint", "")
+            field("inner_endpoint", profile.innerEndpoint)
             replace("inner_endpoint", "300.0.2.10:443")
             assertSaveError(R.string.config_error)
             replace("inner_endpoint", "192.0.2.10:8443")
             assertSaveError(R.string.warped_distinct_servers)
-            replace("inner_endpoint", "192.0.2.12:443")
-            val mim =
-                profile.copy(protocol = Protocol.MIM, nat64 = "", innerEndpoint = "192.0.2.12:443")
-            saveAndReopen(mim)
-            field("region", "DE")
-            field("inner_endpoint", mim.innerEndpoint)
-            field("SNI", mim.sni)
+            val updated = profile.copy(innerEndpoint = "192.0.2.12:443")
+            replace("inner_endpoint", updated.innerEndpoint)
+            saveAndReopen(updated)
+            field("inner_endpoint", updated.innerEndpoint)
+            field("SNI", updated.sni)
         }
     }
 
     @Test
-    fun classicManualAndHttp2CarrierSurviveTemporarySwitches() {
+    fun existingClassicManualFieldsSurviveEndpointEdits() {
         val classic =
-            WarpProfile(
-                name = "Classic ${UUID.randomUUID().toString().take(8)}",
-                protocol = Protocol.GOOL_CLASSIC,
-                noise = Noise.MANUAL,
-                manual = ManualSettings(i3 = "<r 6>"),
-                endpoint = "192.0.2.6:2408",
-                innerEndpoint = "192.0.2.7:2408",
-            )
+            legacy(Protocol.GOOL_CLASSIC)
+                .copy(
+                    noise = Noise.MANUAL,
+                    manual = ManualSettings(i3 = "<r 6>"),
+                )
         edit(classic) {
-            protocol(Protocol.MASQUE_H2)
-            choose(R.string.warped_carrier, "Tor")
-            choose(R.string.warped_obfuscation, "light")
-            replace("endpoint", "192.0.2.11:8443")
-            protocol(Protocol.GOOL_CLASSIC)
+            compose.onNodeWithText(string(R.string.protocol)).assertDoesNotExist()
             show(hasText(string(R.string.warped_manual)))
             show(hasText("<r 6>"))
+            val updated = classic.copy(endpoint = "192.0.2.8:2408")
+            replace("endpoint", updated.endpoint)
+            saveAndReopen(updated)
+            show(hasText("<r 6>"))
             field("inner_endpoint", classic.innerEndpoint)
-            protocol(Protocol.MASQUE_H2)
-            val h2 =
-                classic.copy(
-                    protocol = Protocol.MASQUE_H2,
-                    noise = Noise.LIGHT,
-                    manual = ManualSettings(),
-                    endpoint = "192.0.2.11:8443",
-                    innerEndpoint = "",
-                    carrier = Carrier.TOR,
-                )
-            saveAndReopen(h2)
-            show(hasText("Tor"))
-            field("endpoint", h2.endpoint)
         }
     }
 
     @Test
-    fun unknownNat64CountryExpandsAdvancedAndCanBeCorrected() {
-        val profile = gool()
+    fun hiddenNat64SettingSurvivesLegacyGoolEdits() {
+        val profile = legacy(Protocol.GOOL)
         edit(profile) {
-            replace("NAT64", "ZZ")
-            tap(hasText(string(R.string.advanced)))
-            assertSaveError(R.string.warped_invalid_nat64)
-            replace("NAT64", "GB")
-            saveAndReopen(profile.copy(nat64 = "GB"))
-            field("NAT64", "GB")
-        }
-    }
-
-    @Test
-    fun explicitNat64AndIpv6InnerPeerRequireAnExplicitCorrection() {
-        val profile = gool().copy(nat64 = "GB")
-        edit(profile) {
-            val ipv6 = "[2001:db8::1]:2408"
-            replace("inner_endpoint", ipv6)
+            compose.onNodeWithText(string(R.string.protocol)).assertDoesNotExist()
+            replace("inner_endpoint", "[2001:db8::1]:2408")
             assertSaveError(R.string.warped_nat64_ipv6)
-            replace("NAT64", "off")
-            saveAndReopen(profile.copy(nat64 = "off", innerEndpoint = ipv6))
-            field("NAT64", "off")
-            field("inner_endpoint", ipv6)
+            val updated = profile.copy(innerEndpoint = "192.0.2.14:2408")
+            replace("inner_endpoint", updated.innerEndpoint)
+            saveAndReopen(updated)
+            field("inner_endpoint", updated.innerEndpoint)
+            field("SNI", profile.sni)
+            compose.onNodeWithTag("NAT64").assertDoesNotExist()
         }
     }
 }

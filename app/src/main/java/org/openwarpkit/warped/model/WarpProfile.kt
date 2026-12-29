@@ -117,6 +117,7 @@ data class WarpProfile(
     val nat64: String = "",
     val team: String = "",
     val accessToken: String = "",
+    val entryProfileId: String? = null,
 ) {
     override fun toString() = "WarpProfile(id=$id, protocol=$protocol, handshake=$handshake)"
 }
@@ -134,6 +135,7 @@ data class WarpSettings(
     val theme: Appearance = Appearance.SYSTEM,
     val includedApps: Set<String> = emptySet(),
     val splitMode: SplitMode = if (excludedApps.isEmpty()) SplitMode.OFF else SplitMode.BYPASS,
+    val psiphonRegions: Set<String> = emptySet(),
 )
 
 data class AppEntry(val packageName: String, val label: String)
@@ -187,6 +189,8 @@ interface WarpCommands {
     fun deleteSubscription(id: String)
 
     fun selectServer(subscriptionId: String, serverId: String)
+
+    fun setSubscriptionEntry(subscriptionId: String, profileId: String?)
 
     fun clearError()
 

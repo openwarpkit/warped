@@ -18,6 +18,7 @@ data class EngineSnapshot(
     val uploaded: Long = 0,
     val downloaded: Long = 0,
     val error: String? = null,
+    val event: String? = null,
 )
 
 internal interface EngineSession : AutoCloseable {
@@ -155,6 +156,7 @@ class AetherEngine internal constructor(private val open: (EngineRequest) -> Eng
 private fun openEngine(request: EngineRequest): EngineSession =
     when {
         NativeBinding.available -> NativeSession(request)
+        request.option("--warped-doh") != null -> FailedSession("CORE_DNS")
         request.manual != null -> FailedSession("MANUAL_UNAVAILABLE")
         else -> CliSession(request)
     }

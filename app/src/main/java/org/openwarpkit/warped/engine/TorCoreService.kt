@@ -18,7 +18,9 @@ import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 import org.openwarpkit.warped.model.Carrier
 
-class TorCoreService : Service() {
+class TorCoreService : ProcessCoreService("tor")
+
+abstract class ProcessCoreService(private val suffix: String) : Service() {
     private val core =
         object : ITorCore.Stub() {
             private var handle = 0L
@@ -47,7 +49,7 @@ class TorCoreService : Service() {
         }
 
     override fun onBind(intent: Intent): IBinder? {
-        check(Application.getProcessName() == "$packageName:tor")
+        check(Application.getProcessName() == "$packageName:$suffix")
         return core.takeIf { NativeBinding.available }
     }
 
@@ -57,7 +59,7 @@ class TorCoreService : Service() {
             core.release()
         } finally {
             super.onDestroy()
-            if (Application.getProcessName() == "$packageName:tor") {
+            if (Application.getProcessName() == "$packageName:$suffix") {
                 Handler(mainLooper).post { exitProcess(0) }
             }
         }
@@ -67,10 +69,15 @@ class TorCoreService : Service() {
 internal fun Context.engineFor(carrier: Carrier): AetherEngine {
     if (carrier != Carrier.TOR || !NativeBinding.available) return AetherEngine()
     val app = applicationContext
-    return AetherEngine { request -> TorSession.open(app, request) }
+    return AetherEngine { request ->
+        require(
+            "--tor-reverse" in request.arguments && request.manual == null && !request.handoff,
+        )
+        ProcessCoreSession.open(app, request, TorCoreService::class.java, "CORE_TOR")
+    }
 }
 
-private class TorConnection : ServiceConnection, IBinder.DeathRecipient {
+private class CoreConnection : ServiceConnection, IBinder.DeathRecipient {
     private val ready = CountDownLatch(1)
     private val exited = CountDownLatch(1)
     @Volatile private var service: ITorCore? = null
@@ -99,29 +106,31 @@ private class TorConnection : ServiceConnection, IBinder.DeathRecipient {
     override fun onNullBinding(name: ComponentName) = binderDied()
 
     fun awaitService(): ITorCore {
-        if (!ready.await(10, TimeUnit.SECONDS)) throw IOException("TOR_BIND_TIMEOUT")
-        return service ?: throw IOException("TOR_BIND_FAILED")
+        if (!ready.await(10, TimeUnit.SECONDS)) throw IOException("CORE_BIND_TIMEOUT")
+        return service ?: throw IOException("CORE_BIND_FAILED")
     }
 
     fun detach(context: Context) {
         context.unbindService(this)
         if (service != null && !exited.await(5, TimeUnit.SECONDS)) {
-            throw IOException("TOR_STOP_TIMEOUT")
+            throw IOException("CORE_STOP_TIMEOUT")
         }
     }
 }
 
-private class TorSession(
+internal class ProcessCoreSession
+private constructor(
     private val context: Context,
-    private val connection: TorConnection,
+    private val connection: CoreConnection,
     private val remote: ITorCore,
     private val handle: Long,
+    private val failureCode: String,
 ) : EngineSession {
     override fun poll(): EngineSnapshot =
         try {
             nativeSnapshot(handle) { remote.poll() }
         } catch (_: RemoteException) {
-            failure("CORE_TOR")
+            failure(failureCode)
         }
 
     override fun stop() {
@@ -139,16 +148,18 @@ private class TorSession(
     }
 
     companion object {
-        fun open(context: Context, request: EngineRequest): EngineSession {
+        fun open(
+            context: Context,
+            request: EngineRequest,
+            serviceType: Class<out ProcessCoreService>,
+            failureCode: String,
+        ): EngineSession {
             check(Looper.myLooper() != Looper.getMainLooper())
-            require(
-                "--tor-reverse" in request.arguments && request.manual == null && !request.handoff,
-            )
-            val connection = TorConnection()
-            val intent = Intent(context, TorCoreService::class.java)
+            val connection = CoreConnection()
+            val intent = Intent(context, serviceType)
             if (!context.bindService(intent, connection, Context.BIND_AUTO_CREATE)) {
                 context.unbindService(connection)
-                throw IOException("TOR_BIND_FAILED")
+                throw IOException("CORE_BIND_FAILED")
             }
             try {
                 val service = connection.awaitService()
@@ -159,7 +170,7 @@ private class TorSession(
                     } finally {
                         payload.fill(0)
                     }
-                return TorSession(context, connection, service, handle)
+                return ProcessCoreSession(context, connection, service, handle, failureCode)
             } catch (error: Throwable) {
                 try {
                     connection.detach(context)

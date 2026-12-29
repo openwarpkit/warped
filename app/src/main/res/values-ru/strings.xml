@@ -45,7 +45,7 @@
     <string name="back">Назад</string>
     <string name="networks">Сети</string>
     <string name="no_network">Нет подключения к сети</string>
-    <string name="dual_stack">Двухуровневое</string>
+    <string name="dual_stack">IPv4 и IPv6</string>
     <string name="select_apps_to_exclude">Выбор исключаемых приложений</string>
     <string name="network">Сеть</string>
     <string name="toggle_sensitive_data_visibility">Переключение видимости конфиденциальных данных</string>

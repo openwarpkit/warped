@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,6 +27,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.caverock.androidsvg.SVG
 import java.util.Locale
@@ -57,7 +60,7 @@ internal fun ExitDetails(exit: ExitLocation?) {
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 exit.country?.let { code ->
-                    key(code) { CountryFlag(code) }
+                    CountryFlag(code, Modifier.testTag("exit-flag"))
                 }
                 Text(
                     exit.address,
@@ -83,29 +86,66 @@ internal fun renderFlag(assets: AssetManager, country: String, height: Int): Bit
 }
 
 @Composable
-private fun CountryFlag(code: String) {
+internal fun HandshakeValue(
+    text: String,
+    country: String?,
+    modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyMedium,
+) {
+    val color = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = text,
+            style = style,
+            color = color,
+            maxLines = if (country.isNullOrBlank()) 2 else 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (!country.isNullOrBlank()) {
+            CountryFlag(country, Modifier.testTag("handshake-flag")) {
+                Text(" • ", color = color, style = style, maxLines = 1)
+            }
+        }
+    }
+}
+
+@Composable
+internal fun CountryFlag(
+    code: String,
+    modifier: Modifier = Modifier,
+    leading: @Composable () -> Unit = {},
+) {
+    val region = code.trim().uppercase()
+    if (region.length != 2 || region.any { it !in 'A'..'Z' }) return
     val assets = LocalContext.current.assets
     val locale = LocalConfiguration.current.locales[0]
-    val name = Locale.Builder().setRegion(code).build().getDisplayCountry(locale).ifBlank { code }
+    val name =
+        remember(region, locale) {
+            Locale.Builder().setRegion(region).build().getDisplayCountry(locale).ifBlank { region }
+        }
     val fontSize = MaterialTheme.typography.bodySmall.fontSize
     val size = with(LocalDensity.current) { fontSize.toDp() * 0.75f }
     val height = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(1) }
     val flag by
-        produceState<Bitmap?>(null, code, height) {
-            value =
-                withContext(Dispatchers.Default) {
-                    runCatching { renderFlag(assets, code, height) }.getOrNull()
-                }
+        key(region, height, assets) {
+            produceState<Bitmap?>(null) {
+                value =
+                    withContext(Dispatchers.Default) {
+                        runCatching { renderFlag(assets, region, height) }.getOrNull()
+                    }
+            }
         }
     val icon = flag ?: return
     val shape = RoundedCornerShape(1.dp)
+    leading()
     Image(
         icon.asImageBitmap(),
         contentDescription = name,
         modifier =
-            Modifier.size(size * 4f / 3f, size)
+            modifier
+                .size(size * 4f / 3f, size)
                 .clip(shape)
-                .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-                .testTag("exit-flag"),
+                .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, shape),
     )
 }

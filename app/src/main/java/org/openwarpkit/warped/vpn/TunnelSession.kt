@@ -19,6 +19,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.openwarpkit.warped.R
 import org.openwarpkit.warped.VpnStatus
+import org.openwarpkit.warped.control.ConnectionLog
 import org.openwarpkit.warped.engine.AetherEngine
 import org.openwarpkit.warped.engine.EngineSnapshot
 import org.openwarpkit.warped.engine.EngineState
@@ -50,6 +51,35 @@ internal fun WarpProfile.alternateHandshakeGateway(): WarpProfile? =
     )
         copy(endpoint = "162.159.198.1:4500")
     else null
+
+internal class HandoffProgress(private val throughEntry: Boolean) {
+    var switching = false
+        private set
+
+    private var failed = false
+
+    fun observe(code: String): String {
+        when (code) {
+            "HANDSHAKE_REPLY" -> switching = true
+            "HANDOFF_FAILED" -> {
+                switching = false
+                failed = true
+                if (throughEntry) return "ENTRY_HANDOFF_FAILED"
+            }
+            "HANDSHAKE",
+            "CORE_MASQUE",
+            "GATEWAY_TIMEOUT" -> switching = false
+        }
+        return code
+    }
+
+    fun message(default: Int): Int =
+        when {
+            !failed && !switching -> default
+            throughEntry -> R.string.warped_entry_handoff_failed
+            else -> R.string.warped_handoff_failed
+        }
+}
 
 internal fun WarpProfile.startupError(code: String? = null): Int =
     if (
@@ -149,11 +179,17 @@ internal class TunnelSession(
     private val pause: suspend (Long) -> Unit = { delay(it) },
     private val isWifiAccessBlocked: () -> Boolean = { false },
     private val awaitWifiAccess: suspend () -> Unit = {},
+    private val entryEngine: ((Int) -> AetherEngine)? = null,
+    private val log: ConnectionLog? = null,
     private val report: (VpnStatus) -> Unit,
 ) {
     private val profile = checkNotNull(route.profile)
 
+    private fun event(code: String) = log?.addForProfile(code, profile)
+
     suspend fun run() {
+        if (profile.entryProfileId != route.entries.permanentId && route.entries.valid)
+            throw EntryException(EntryError.MISSING)
         if (profile.validationError() != null) throw TunnelFailure(R.string.config_error)
         if (profile.noise == Noise.MANUAL && !AetherEngine.supportsManualNoise()) {
             throw TunnelFailure(R.string.warped_manual_unavailable)
@@ -163,12 +199,14 @@ internal class TunnelSession(
         val history = GatewayHistory(directory, profile)
         val recovery = if (route.uplink.type == Transport.WIFI) WifiRecovery(clock) else null
         currentCoroutineContext().ensureActive()
+        event("STARTING")
         report(VpnStatus(profile.id, Phase.STARTING))
         while (true) {
             currentCoroutineContext().ensureActive()
             val failure = attempt(directory, history, recovery)
             currentCoroutineContext().ensureActive()
             val wait = recovery?.nextDelay(failure) ?: 1_000L
+            event("RECONNECTING")
             report(VpnStatus(profile.id, Phase.RECONNECTING))
             currentCoroutineContext().ensureActive()
             bridge.prepareReconnect()
@@ -208,18 +246,35 @@ internal class TunnelSession(
         var handle: Long? = null
         var forwarding = false
         var proxyActive = false
+        var dnsFailureReported = false
+        var exitFailureReported = false
+        val chain = EntryChain(route.entries, base, libraries, entryEngine)
         try {
+            if (route.entries.required) event("ENTRY_START")
+            chain.start()
+            if (route.entries.required) event("ENTRY_READY")
+            currentCoroutineContext().ensureActive()
             val url =
                 if (profile.handshake == Handshake.SUBSCRIPTION) {
                     val selected =
                         route.server ?: throw TunnelFailure(R.string.warped_select_server)
                     if (blockedDuringRetry()) return TunnelFailure(profile.startupError())
                     try {
-                        helper.start(selected).also { proxyActive = true }
+                        event("XRAY_START")
+                        helper.start(selected, chain.handshakePort).also { proxyActive = true }
                     } catch (e: SubscriptionException) {
                         if (e.reason == SubscriptionError.UNSUPPORTED_SERVER) {
                             throw TunnelFailure(R.string.warped_unsupported_server)
                         }
+                        throw TunnelFailure(R.string.warped_proxy_failed)
+                    }
+                } else if (profile.handshake == Handshake.PROXY && chain.permanentPort != null) {
+                    try {
+                        event("XRAY_START")
+                        helper
+                            .startProxy(profile.proxyUrl, checkNotNull(chain.permanentPort))
+                            .also { proxyActive = true }
+                    } catch (_: SubscriptionException) {
                         throw TunnelFailure(R.string.warped_proxy_failed)
                     }
                 } else null
@@ -227,15 +282,37 @@ internal class TunnelSession(
             currentCoroutineContext().ensureActive()
             val loopback = InetAddress.getByName("127.0.0.1")
             val port = ServerSocket(0, 1, loopback).use { it.localPort }
-            val plan = profile.plan(port, directory, libraries, url, reconnect = history.begin())
+            val plan =
+                profile.plan(
+                    port,
+                    directory,
+                    libraries,
+                    url,
+                    reconnect = history.begin(),
+                    upstreamPort = chain.permanentPort,
+                )
             val udpHandoff = proxyActive && helper.udpHandoff
             var alternate = if (udpHandoff) profile.alternateHandshakeGateway() else null
+            val progress = HandoffProgress(chain.permanentPort != null)
             if (blockedDuringRetry()) return TunnelFailure(profile.startupError())
+            event("CORE_START")
             handle = engine.start(plan.arguments, plan.manual, udpHandoff)
+            if (!NativeBinding.available) event("HANDSHAKE")
             val started = clock.markNow()
             while (true) {
                 currentCoroutineContext().ensureActive()
-                val snapshot = tunnelOperation { engine.poll(checkNotNull(handle)) }
+                val snapshot = tunnelOperation {
+                    chain.checkAlive()
+                    engine.poll(checkNotNull(handle))
+                }
+                if (snapshot.state == EngineState.FAILED) {
+                    event(snapshot.error ?: "CORE_FAILED")
+                } else if (snapshot.event != null) {
+                    if (snapshot.event != "DNS_FAILED" || !dnsFailureReported) {
+                        event(progress.observe(snapshot.event))
+                    }
+                    if (snapshot.event == "DNS_FAILED") dnsFailureReported = true
+                }
                 currentCoroutineContext().ensureActive()
                 val transition =
                     snapshot.transition(profile.handshake != Handshake.DIRECT, forwarding)
@@ -244,12 +321,22 @@ internal class TunnelSession(
                     alternate != null &&
                         !forwarding &&
                         elapsed < profile.startupTimeout &&
-                        ((transition == Transition.WAIT && elapsed >= 20.seconds) ||
+                        ((transition == Transition.WAIT &&
+                            !progress.switching &&
+                            elapsed >= 20.seconds) ||
                             (transition == Transition.FAIL &&
                                 snapshot.error in
                                     setOf("CORE_HANDOFF", "CORE_NO_ENDPOINT", "CORE_MASQUE")))
                 ) {
-                    val retry = alternate.plan(port, directory, libraries, url)
+                    event("RETRY_GATEWAY")
+                    val retry =
+                        alternate.plan(
+                            port,
+                            directory,
+                            libraries,
+                            url,
+                            upstreamPort = chain.permanentPort,
+                        )
                     alternate = null
                     val previous = handle
                     handle = null
@@ -261,7 +348,16 @@ internal class TunnelSession(
                 }
                 when (transition) {
                     Transition.FAIL -> {
-                        val failure = TunnelFailure(profile.startupError(snapshot.error))
+                        val message = profile.startupError(snapshot.error)
+                        val failure =
+                            TunnelFailure(
+                                if (
+                                    snapshot.error in
+                                        setOf(null, "CORE_HANDOFF", "CORE_MASQUE", "CORE_EXIT")
+                                )
+                                    progress.message(message)
+                                else message,
+                            )
                         if (recovery == null) {
                             if (forwarding) return failure
                         } else if (snapshot.error in recoverableCoreErrors) return failure
@@ -270,7 +366,16 @@ internal class TunnelSession(
                     Transition.RESTART -> return TunnelFailure(R.string.warped_failed)
                     Transition.WAIT -> {
                         if (elapsed >= profile.startupTimeout) {
-                            val failure = TunnelFailure(profile.startupError())
+                            event("TIMEOUT")
+                            val failure =
+                                TunnelFailure(
+                                    if (
+                                        profile.handshake == Handshake.DIRECT &&
+                                            profile.carrier == Carrier.DIRECT
+                                    )
+                                        R.string.warped_timeout
+                                    else progress.message(profile.startupError()),
+                                )
                             if (blockedDuringRetry()) return failure
                             throw failure
                         }
@@ -279,13 +384,31 @@ internal class TunnelSession(
                     Transition.FORWARD -> {
                         if (proxyActive) {
                             helper.stop()
+                            event("XRAY_STOP")
                             proxyActive = false
                             currentCoroutineContext().ensureActive()
                         }
                         if (!forwarding) {
-                            tunnelOperation { bridge.forward(port) }
+                            event("HANDSHAKE_DONE")
+                            chain.releaseHandshake()
+                            if (
+                                route.entries.temporaryId != null &&
+                                    route.entries.temporaryId != route.entries.permanentId
+                            )
+                                event("ENTRY_RELEASED")
+                            currentCoroutineContext().ensureActive()
+                            event("FORWARDING")
+                            try {
+                                tunnelOperation { bridge.forward(port) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                event("VPN_START_FAILED")
+                                throw e
+                            }
                             currentCoroutineContext().ensureActive()
                             forwarding = true
+                            event("CONNECTED")
                             history.connected()
                             location = lookup?.let { resolve ->
                                 CoroutineScope(currentCoroutineContext()).async { resolve(port) }
@@ -294,6 +417,10 @@ internal class TunnelSession(
                         val (sent, received) = tunnelOperation { bridge.counters() }
                         currentCoroutineContext().ensureActive()
                         val exit = location?.takeIf { it.isCompleted }?.await()
+                        if (exit == ExitLocation.Unavailable && !exitFailureReported) {
+                            event("IP_FAILED")
+                            exitFailureReported = true
+                        }
                         report(VpnStatus(profile.id, Phase.CONNECTED, sent, received, exit))
                         recovery?.connected()
                         pause(750)
@@ -301,10 +428,16 @@ internal class TunnelSession(
                 }
             }
         } catch (e: InterruptedTunnel) {
+            if (e.failure is EntryException) event("ENTRY_" + e.failure.reason.name)
+            else event("CORE_IO")
             return e.failure
         } finally {
             location?.cancel()
-            stopAttempt(handle, proxyActive)
+            try {
+                stopAttempt(handle, proxyActive)
+            } finally {
+                chain.stop()
+            }
         }
     }
 
@@ -326,7 +459,11 @@ internal class TunnelSession(
                 cleanup { engine.stop(handle) }
                 cleanup { engine.release(handle) }
             }
-            if (proxyActive) cleanup { helper.stop() }
+            if (proxyActive)
+                cleanup {
+                    helper.stop()
+                    event("XRAY_STOP")
+                }
             caller.ensureActive()
             failure?.let { throw it }
         }

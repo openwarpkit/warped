@@ -30,7 +30,9 @@ import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.storage.WarpRepository
 import org.openwarpkit.warped.ui.control
+import org.openwarpkit.warped.vpn.EntryException
 import org.openwarpkit.warped.vpn.WarpVpnService
+import org.openwarpkit.warped.vpn.messageId
 
 internal sealed interface Approval {
     data class Connect(val id: String) : Approval
@@ -176,7 +178,11 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
                 job()
             } catch (e: CancellationException) {
                 throw e
+            } catch (failure: EntryException) {
+                application.log.add("ENTRY_" + failure.reason.name)
+                fail(failure.reason.messageId())
             } catch (_: Exception) {
+                if (message == R.string.warped_save_failed) application.log.add("SAVE_FAILED")
                 fail(message)
             } finally {
                 requests--
@@ -192,7 +198,10 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
     internal fun beginApproval(next: Approval): Boolean = pending.begin(next, ui.value)
 
     fun denied() {
-        if (pending.take() != null) fail(R.string.vpn_permission_required)
+        if (pending.take() != null) {
+            application.log.add("VPN_PERMISSION")
+            fail(R.string.vpn_permission_required)
+        }
     }
 
     fun approved(): Boolean {
@@ -235,6 +244,10 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
     }
 
     override fun deleteProfile(id: String) = operation {
+        if (repo.read().usesEntry(id)) {
+            fail(R.string.warped_entry_in_use)
+            return@operation
+        }
         require(repo.read().profiles.any { it.id == id })
         repo.change { it.removeProfile(id) }
         withContext(Dispatchers.IO) {
@@ -294,6 +307,10 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
         repo.change { data ->
             data.put(data.subscriptions.first { it.id == subscriptionId }.select(serverId))
         }
+    }
+
+    override fun setSubscriptionEntry(subscriptionId: String, profileId: String?) = operation {
+        repo.change { it.withSubscriptionEntry(subscriptionId, profileId) }
     }
 
     override fun clearError() {

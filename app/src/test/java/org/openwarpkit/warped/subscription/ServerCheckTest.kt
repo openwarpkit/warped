@@ -64,6 +64,70 @@ class ServerCheckTest {
     }
 
     @Test
+    fun everyProbeUsesTheSelectedEntryWithoutAddingDirectFallback() = runBlocking {
+        val helper = XrayHandshakeHelper { request ->
+            val command = Json.parseToJsonElement(request).jsonObject
+            val data =
+                when (command.getValue("method").jsonPrimitive.content) {
+                    "getXrayState" -> """{"running":false}"""
+                    "convertShareLinksToXrayJson" ->
+                        """{"outbounds":[{"protocol":"trojan","settings":{"port":443}}]}"""
+                    "pingBatch" -> {
+                        val configs =
+                            command.getValue("payload").jsonObject.getValue("configs").jsonArray
+                        assertEquals(2, configs.size)
+                        for (config in configs) {
+                            val routes =
+                                Json.parseToJsonElement(
+                                        config.jsonObject
+                                            .getValue("xrayJson")
+                                            .jsonPrimitive
+                                            .content,
+                                    )
+                                    .jsonObject
+                                    .getValue("outbounds")
+                                    .jsonArray
+                            assertEquals(
+                                listOf("trojan", "socks"),
+                                routes.map {
+                                    it.jsonObject.getValue("protocol").jsonPrimitive.content
+                                },
+                            )
+                            assertEquals(
+                                "entry",
+                                routes
+                                    .first()
+                                    .jsonObject
+                                    .getValue("streamSettings")
+                                    .jsonObject
+                                    .getValue("sockopt")
+                                    .jsonObject
+                                    .getValue("dialerProxy")
+                                    .jsonPrimitive
+                                    .content,
+                            )
+                            val socks = routes.last().jsonObject
+                            assertEquals("entry", socks.getValue("tag").jsonPrimitive.content)
+                            assertEquals(
+                                25361,
+                                socks
+                                    .getValue("settings")
+                                    .jsonObject
+                                    .getValue("port")
+                                    .jsonPrimitive
+                                    .int,
+                            )
+                        }
+                        """{"results":[{"success":true,"delay":25},{"success":false}]}"""
+                    }
+                    else -> error("Unexpected call")
+                }
+            """{"success":true,"data":$data}"""
+        }
+        assertEquals(listOf(25, null), helper.measure(nodes.take(2), 25361))
+    }
+
+    @Test
     fun checksNeverStopAnActiveHandoff() = runBlocking {
         val helper = XrayHandshakeHelper { request ->
             assertTrue(request.contains("getXrayState"))
