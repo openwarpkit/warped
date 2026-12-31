@@ -14,7 +14,11 @@ HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build"
 REVISION = "1a5f00b152a5c715bb3645ac58e5b014a22ec4a2"
 HANDOFF_PATCH = HERE / "masque-handoff.patch"
-PATCH_SHA256 = hashlib.sha256(HANDOFF_PATCH.read_bytes()).hexdigest()
+PROXY_PATCH = HERE / "local-proxy.patch"
+PROXY_SOURCE = HERE / "local_proxy.rs"
+PATCH_SHA256 = hashlib.sha256(
+    HANDOFF_PATCH.read_bytes() + PROXY_PATCH.read_bytes() + PROXY_SOURCE.read_bytes()
+).hexdigest()
 TARGETS = {
     "arm64-v8a": ("aarch64-linux-android", "aarch64-linux-android"),
     "armeabi-v7a": ("armv7-linux-androideabi", "armv7a-linux-androideabi"),
@@ -73,7 +77,10 @@ def prepare(source, work):
         if not (work / "aether" / path).is_file():
             raise FileNotFoundError(path)
     env["GIT_CEILING_DIRECTORIES"] = str(work.parent)
-    run("git", "apply", "--whitespace=error", HANDOFF_PATCH, cwd=work, env=env)
+    run("git", "apply", "--whitespace=error", HANDOFF_PATCH, PROXY_PATCH, cwd=work, env=env)
+    local_proxy = work / "aether/src/socks/local_proxy.rs"
+    local_proxy.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(PROXY_SOURCE, local_proxy)
     return work / "aether"
 
 
@@ -197,7 +204,7 @@ def main():
         if args.check_source:
             print(REVISION, flush=True)
         if args.test:
-            for suite in ("manual::tests", "warped::tests", "handoff::tests"):
+            for suite in ("manual::tests", "warped::tests", "handoff::tests", "socks::local_proxy::tests"):
                 run("cargo", "test", "--locked", "--lib", suite, "--", "--test-threads=1",
                     cwd=crate, env=env)
         for abi in args.abi or []:

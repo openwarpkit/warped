@@ -79,7 +79,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: native
         with:
-          key: native-v2-${{ runner.os }}-${{ env.ABI }}-${{ env.RUST }}-${{ env.NDK }}-${{ needs.source.outputs.core }}-${{ hashFiles('native/*.py', 'native/*.cmake', 'native/*.patch') }}
+          key: native-v2-${{ runner.os }}-${{ env.ABI }}-${{ env.RUST }}-${{ env.NDK }}-${{ needs.source.outputs.core }}-${{ hashFiles('native/*.py', 'native/*.cmake', 'native/*.patch', 'native/*.rs') }}
           path: |
             native/build/jniLibs
             native/build/receipts
