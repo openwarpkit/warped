@@ -48,6 +48,7 @@ import org.openwarpkit.warped.R
 import org.openwarpkit.warped.WarpedApplication
 import org.openwarpkit.warped.engine.entryEngine
 import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.PingTarget
 import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.subscription.SecondProbe
@@ -69,12 +70,16 @@ internal data class ServerRevision(
     val updatedAt: Long,
     val entryId: String?,
     val route: String?,
+    val testUrl: String,
 ) {
     override fun toString() = "ServerRevision"
 }
 
-internal fun Subscription.revision(plan: EntryPlan): ServerRevision {
-    if (!plan.required) return ServerRevision(updatedAt, entryProfileId, null)
+internal fun Subscription.revision(
+    plan: EntryPlan,
+    testUrl: String = PingTarget.GOOGLE,
+): ServerRevision {
+    if (!plan.required) return ServerRevision(updatedAt, entryProfileId, null, testUrl)
     val digest = MessageDigest.getInstance("SHA-256")
     fun include(value: String?) {
         digest.update(value.orEmpty().encodeToByteArray())
@@ -87,21 +92,24 @@ internal fun Subscription.revision(plan: EntryPlan): ServerRevision {
         include(node.server?.id)
         include(node.temporaryId)
     }
-    return ServerRevision(updatedAt, entryProfileId, digest.digest().toHexString())
+    return ServerRevision(updatedAt, entryProfileId, digest.digest().toHexString(), testUrl)
 }
 
 internal class ServerCheck(
     val app: WarpedApplication,
     val source: Subscription,
     val plan: EntryPlan,
+    testUrl: String,
 ) {
-    val version = source.revision(plan)
+    val target = requireNotNull(PingTarget.parse(testUrl))
+    val version = source.revision(plan, testUrl)
 
     fun ensureCurrent() {
         val current = app.repository.data.value ?: throw CancellationException()
         val saved = current.subscriptions.firstOrNull { it.id == source.id }
         if (
             saved == null ||
+                current.settings.testUrl != version.testUrl ||
                 saved.updatedAt != source.updatedAt ||
                 saved.entryProfileId != source.entryProfileId ||
                 current.subscriptionEntryPlan(saved) != plan ||
@@ -178,11 +186,11 @@ internal class ServerResults : ViewModel() {
                         chain,
                         { batch, port ->
                             request.ensureCurrent()
-                            helper.measure(batch, port)
+                            helper.measure(batch, port, request.target)
                         },
                         secondary = { batch, port ->
                             request.ensureCurrent()
-                            second.measure(batch, port)
+                            second.measure(batch, port, request.target)
                         },
                     ) { batch, values ->
                         request.ensureCurrent()
@@ -395,7 +403,10 @@ internal fun ServerPicker(
             WarpData(state.profiles, state.subscriptions, state.settings)
                 .subscriptionEntryPlan(source)
         }
-    val request = remember(app, source, plan) { ServerCheck(app, source, plan) }
+    val request =
+        remember(app, source, plan, state.settings.testUrl) {
+            ServerCheck(app, source, plan, state.settings.testUrl)
+        }
     val delays = remember(source.id, request.version) { results.forSource(source, request.version) }
     var search by rememberSaveable(source.id) { mutableStateOf("") }
     val query = search.trim()

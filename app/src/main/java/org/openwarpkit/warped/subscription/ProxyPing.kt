@@ -12,14 +12,18 @@ import javax.net.ssl.SSLSocketFactory
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import org.openwarpkit.warped.model.PingTarget
 
 internal const val PING_TIMEOUT_MS = 7000
-private const val HOST = "www.gstatic.com"
-private val request =
-    "GET /generate_204 HTTP/1.1\r\nHost: $HOST\r\nConnection: keep-alive\r\n\r\n"
-        .encodeToByteArray()
+private const val HEADER_LIMIT = 16 * 1024
+private const val BODY_LIMIT = 256 * 1024
 
-private fun Socket.connectThroughProxy(port: Int, user: String, password: String) {
+internal fun Socket.connectThroughProxy(
+    port: Int,
+    user: String,
+    password: String,
+    target: PingTarget,
+) {
     soTimeout = PING_TIMEOUT_MS
     tcpNoDelay = true
     connect(InetSocketAddress("127.0.0.1", port), PING_TIMEOUT_MS)
@@ -35,9 +39,9 @@ private fun Socket.connectThroughProxy(port: Int, user: String, password: String
     )
     check(input.readUnsignedShort() == 0x0100)
     output.write(
-        byteArrayOf(5, 1, 0, 3, HOST.length.toByte()) +
-            HOST.encodeToByteArray() +
-            byteArrayOf(1, 0xbb.toByte()),
+        byteArrayOf(5, 1, 0, 3, target.host.length.toByte()) +
+            target.host.encodeToByteArray() +
+            byteArrayOf((target.port ushr 8).toByte(), target.port.toByte()),
     )
     check(input.readUnsignedShort() == 0x0500 && input.readUnsignedByte() == 0)
     val length =
@@ -50,41 +54,110 @@ private fun Socket.connectThroughProxy(port: Int, user: String, password: String
     input.readFully(ByteArray(length + 2))
 }
 
-private fun InputStream.expectNoContent() {
-    val headers = StringBuilder()
-    var tail = 0
-    repeat(16 * 1024) {
+private fun InputStream.httpLine(limit: Int): String {
+    val line = StringBuilder()
+    while (line.length < limit) {
         val byte = read()
         check(byte >= 0)
-        headers.append(byte.toChar())
-        tail = (tail shl 8) or byte
-        if (tail == 0x0d0a0d0a) {
-            val status = headers.toString().substringBefore("\r\n")
-            check(status == "HTTP/1.1 204" || status.startsWith("HTTP/1.1 204 "))
-            return
+        if (byte == 13) {
+            check(read() == 10)
+            return line.toString()
         }
+        check(byte != 10)
+        line.append(byte.toChar())
     }
     error("HTTP_HEADERS")
+}
+
+private fun InputStream.responseBody(target: PingTarget): Int {
+    val status = httpLine(HEADER_LIMIT)
+    check(status.startsWith("HTTP/1.1 "))
+    val code = status.substringAfter(' ').substringBefore(' ').toIntOrNull()
+    check(code != null && code in 200..299 && (!target.requireNoContent || code == 204))
+    var remaining = HEADER_LIMIT - status.length - 2
+    var length: Int? = null
+    var chunked = false
+    while (true) {
+        val line = httpLine(remaining)
+        remaining -= line.length + 2
+        if (line.isEmpty()) break
+        val value = line.substringAfter(':').trim()
+        when (line.substringBefore(':').lowercase()) {
+            "content-length" -> {
+                check(length == null && !chunked)
+                length = value.toIntOrNull()
+                check(length != null && length in 0..BODY_LIMIT)
+            }
+            "transfer-encoding" -> {
+                check(!chunked && length == null && value.equals("chunked", true))
+                chunked = true
+            }
+        }
+    }
+    return when {
+        code == 204 -> 0
+        chunked -> -1
+        else -> checkNotNull(length)
+    }
+}
+
+private fun InputStream.drainBody(length: Int) {
+    if (length == 0) return
+    val buffer = ByteArray(8192)
+    var remaining = BODY_LIMIT
+    fun drain(size: Int) {
+        check(size in 0..remaining)
+        remaining -= size
+        var left = size
+        while (left > 0) {
+            val n = read(buffer, 0, minOf(left, buffer.size))
+            check(n > 0)
+            left -= n
+        }
+    }
+    if (length >= 0) return drain(length)
+    var budget = HEADER_LIMIT
+    while (true) {
+        val line = httpLine(budget)
+        budget -= line.length + 2
+        val size = checkNotNull(line.substringBefore(';').trim().toIntOrNull(16))
+        if (size == 0) break
+        drain(size)
+        check(read() == 13 && read() == 10)
+    }
+    while (true) {
+        val trailer = httpLine(budget)
+        if (trailer.isEmpty()) return
+        budget -= trailer.length + 2
+    }
 }
 
 internal fun bestGetDelay(
     input: InputStream,
     output: OutputStream,
     start: Long,
+    target: PingTarget = PingTarget.default,
     clock: () -> Long = System::nanoTime,
 ): Int {
     fun sample(since: Long): Long {
-        output.write(request)
+        output.write(target.request)
         output.flush()
-        input.expectNoContent()
-        return clock() - since
+        val length = input.responseBody(target)
+        val elapsed = clock() - since
+        input.drainBody(length)
+        return elapsed
     }
     val first = sample(start)
     val second = sample(clock())
     return (minOf(first, second) / 1_000_000L).toInt()
 }
 
-internal suspend fun proxyGetDelay(port: Int, user: String, password: String): Int? =
+internal suspend fun proxyGetDelay(
+    port: Int,
+    user: String,
+    password: String,
+    target: PingTarget,
+): Int? =
     withTimeoutOrNull(PING_TIMEOUT_MS.toLong()) {
         suspendCancellableCoroutine { continuation ->
             val socket = Socket(Proxy.NO_PROXY)
@@ -97,17 +170,23 @@ internal suspend fun proxyGetDelay(port: Int, user: String, password: String): I
                 try {
                     socket.use {
                         val start = System.nanoTime()
-                        socket.connectThroughProxy(port, user, password)
+                        socket.connectThroughProxy(port, user, password, target)
                         val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-                        (factory.createSocket(socket, HOST, 443, true) as SSLSocket).use { tls ->
-                            tls.soTimeout = PING_TIMEOUT_MS
-                            tls.sslParameters =
-                                tls.sslParameters.apply {
-                                    endpointIdentificationAlgorithm = "HTTPS"
-                                }
-                            tls.startHandshake()
-                            bestGetDelay(tls.inputStream.buffered(), tls.outputStream, start)
-                        }
+                        (factory.createSocket(socket, target.host, target.port, true) as SSLSocket)
+                            .use { tls ->
+                                tls.soTimeout = PING_TIMEOUT_MS
+                                tls.sslParameters =
+                                    tls.sslParameters.apply {
+                                        endpointIdentificationAlgorithm = "HTTPS"
+                                    }
+                                tls.startHandshake()
+                                bestGetDelay(
+                                    tls.inputStream.buffered(),
+                                    tls.outputStream,
+                                    start,
+                                    target,
+                                )
+                            }
                     }
                 } catch (_: Exception) {
                     null

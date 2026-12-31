@@ -169,4 +169,7 @@
     <string name="warped_socks_busy">Чтобы сменить режим или порт, отключите туннель.</string>
     <string name="warped_socks_lockdown">Чтобы включить прокси, сначала отключите блокировку трафика при обрыве.</string>
     <string name="warped_socks_running">Прокси запущен</string>
+    <string name="warped_test_url">Адрес проверки</string>
+    <string name="warped_test_url_help">Выберите адрес из списка или введите свой HTTPS-адрес. Warped использует его для проверки серверов подписок.</string>
+    <string name="warped_test_url_invalid">Проверьте HTTPS-адрес.</string>
 </resources>

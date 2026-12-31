@@ -115,6 +115,7 @@ internal fun ColumnScope.Settings(
         item {
             Section(R.string.network)
             ConnectionMode(state, actions)
+            TestUrlSetting(state, actions)
             if (!settings.proxyMode)
                 ToggleRow(
                     title = R.string.lockdown,

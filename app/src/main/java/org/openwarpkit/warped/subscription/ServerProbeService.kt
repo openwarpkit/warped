@@ -18,6 +18,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import org.openwarpkit.warped.model.PingTarget
 
 private const val MAX_PAYLOAD = 256 * 1024
 private const val PROBE_HEADROOM = 96L * 1024 * 1024
@@ -33,14 +34,18 @@ class ServerProbeService : Service() {
     private val helper = XrayHandshakeHelper()
     private val probe =
         object : IServerProbe.Stub() {
-            override fun measure(servers: ByteArray, upstreamPort: Int): IntArray =
+            override fun measure(servers: ByteArray, upstreamPort: Int, testUrl: String): IntArray =
                 try {
                     check(Binder.getCallingUid() == Process.myUid())
                     require(servers.size in 1..MAX_PAYLOAD && upstreamPort in 0..65535)
                     val nodes =
                         Json.decodeFromString<List<SubscriptionServer>>(servers.decodeToString())
                     val results = runBlocking {
-                        helper.measure(nodes, upstreamPort.takeUnless { it == 0 })
+                        helper.measure(
+                            nodes,
+                            upstreamPort.takeUnless { it == 0 },
+                            requireNotNull(PingTarget.parse(testUrl)),
+                        )
                     }
                     IntArray(results.size) { results[it] ?: -1 }
                 } catch (_: Exception) {
@@ -86,10 +91,14 @@ internal class SecondProbe(private val context: Context) : ServiceConnection, Cl
         )
     }
 
-    suspend fun measure(servers: List<SubscriptionServer>, port: Int?): List<Int?>? {
+    suspend fun measure(
+        servers: List<SubscriptionServer>,
+        port: Int?,
+        target: PingTarget = PingTarget.default,
+    ): List<Int?>? {
         val values =
             try {
-                request(servers, port)
+                request(servers, port, target)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -99,7 +108,11 @@ internal class SecondProbe(private val context: Context) : ServiceConnection, Cl
         return values
     }
 
-    private suspend fun request(servers: List<SubscriptionServer>, port: Int?): List<Int?>? {
+    private suspend fun request(
+        servers: List<SubscriptionServer>,
+        port: Int?,
+        target: PingTarget,
+    ): List<Int?>? {
         if (lost || !hasCapacity()) return null
         if (!bound) {
             val intent = Intent(context, ServerProbeService::class.java)
@@ -112,7 +125,7 @@ internal class SecondProbe(private val context: Context) : ServiceConnection, Cl
         val delays =
             try {
                 if (payload.size > MAX_PAYLOAD) return null
-                remote.measure(payload, port ?: 0)
+                remote.measure(payload, port ?: 0, target.url)
             } finally {
                 payload.fill(0)
             }

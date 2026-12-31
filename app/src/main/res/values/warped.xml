@@ -162,4 +162,9 @@
     <string name="warped_socks_busy">Disconnect the tunnel to change the mode or port.</string>
     <string name="warped_socks_lockdown">To enable the proxy, first turn off the kill switch.</string>
     <string name="warped_socks_running">Proxy started</string>
+    <string name="warped_test_url">Test URL</string>
+    <string name="warped_test_url_help">Choose a URL from the list or enter your own HTTPS URL. Warped uses it to test subscription servers.</string>
+    <string name="warped_test_url_invalid">Check the HTTPS URL.</string>
+    <string name="warped_test_google" translatable="false">Google</string>
+    <string name="warped_test_cloudflare" translatable="false">Cloudflare</string>
 </resources>

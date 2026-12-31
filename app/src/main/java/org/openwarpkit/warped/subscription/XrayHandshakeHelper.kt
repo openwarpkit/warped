@@ -31,6 +31,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import libXray.LibXray
+import org.openwarpkit.warped.model.PingTarget
 import org.openwarpkit.warped.model.validProxy
 
 internal const val XRAY_PROBE_BATCH_SIZE = 5
@@ -148,7 +149,10 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
     internal suspend fun measure(
         servers: List<SubscriptionServer>,
         upstreamPort: Int?,
-        probe: suspend (Int, String, String) -> Int? = ::proxyGetDelay,
+        target: PingTarget = PingTarget.default,
+        probe: suspend (Int, String, String) -> Int? = { port, user, password ->
+            proxyGetDelay(port, user, password, target)
+        },
     ): List<Int?> =
         withContext(Dispatchers.IO) {
             require(servers.size in 1..XRAY_PROBE_BATCH_SIZE)

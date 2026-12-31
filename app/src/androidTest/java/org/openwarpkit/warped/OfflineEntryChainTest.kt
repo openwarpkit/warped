@@ -34,6 +34,7 @@ import org.openwarpkit.warped.engine.EntryCore1
 import org.openwarpkit.warped.engine.EntryCore2
 import org.openwarpkit.warped.engine.EntryCore3
 import org.openwarpkit.warped.engine.entryEngine
+import org.openwarpkit.warped.model.PingTarget
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.subscription.SecondProbe
 import org.openwarpkit.warped.subscription.ServerProbeService
@@ -245,6 +246,8 @@ class OfflineEntryChainTest {
             target.soTimeout = 250
             ServerSocket(0, 16, loop).use { entry ->
                 entry.soTimeout = 3500
+                val destination =
+                    requireNotNull(PingTarget.parse("https://probe.example.org:8443/check"))
                 val users = List(10) { UUID.randomUUID() }
                 val servers = users.map { user ->
                     checkNotNull(
@@ -258,10 +261,10 @@ class OfflineEntryChainTest {
                             val answered = mutableListOf<String>()
                             testServers(
                                 servers,
-                                { batch -> helper.measure(batch, entry.localPort) },
+                                { batch -> helper.measure(batch, entry.localPort, destination) },
                                 { batch ->
                                     withContext(Dispatchers.IO) {
-                                        secondary.measure(batch, entry.localPort)
+                                        secondary.measure(batch, entry.localPort, destination)
                                     }
                                 },
                             ) { batch, delays ->
@@ -273,6 +276,20 @@ class OfflineEntryChainTest {
                     val accepted = mutableListOf<Socket>()
                     try {
                         repeat(10) { accepted += entry.accept() }
+                        for (socket in accepted) {
+                            assertEquals(target.localPort, socket.greet(1, 0))
+                            val stream = DataInputStream(socket.getInputStream())
+                            assertEquals(0, stream.readUnsignedByte())
+                            assertTrue(UUID(stream.readLong(), stream.readLong()) in users)
+                            socket.read(stream.readUnsignedByte())
+                            assertEquals(1, stream.readUnsignedByte())
+                            assertEquals(destination.port, stream.readUnsignedShort())
+                            assertEquals(2, stream.readUnsignedByte())
+                            assertEquals(
+                                destination.host,
+                                socket.read(stream.readUnsignedByte()).decodeToString(),
+                            )
+                        }
                     } finally {
                         accepted.forEach { it.close() }
                     }

@@ -153,8 +153,10 @@ data class WarpSettings(
     val psiphonEntries: Map<String, String> = emptyMap(),
     val proxyMode: Boolean = false,
     val proxyPort: Int = 1080,
+    val testUrl: String = PingTarget.GOOGLE,
 ) {
     init {
+        require(PingTarget.parse(testUrl) != null)
         require(proxyPort in PROXY_PORTS && !(proxyMode && killSwitch))
     }
 
