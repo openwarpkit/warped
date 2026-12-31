@@ -320,7 +320,12 @@ internal class TunnelSession(
             val loopback = InetAddress.getByName("127.0.0.1")
             val port =
                 try {
-                    ServerSocket(route.proxyPort ?: 0, 1, loopback).use { it.localPort }
+                    ServerSocket(route.proxyPort ?: 0, 1, loopback).use { primary ->
+                        route.localProxy?.secondaryPort?.let {
+                            ServerSocket(it, 1, loopback).close()
+                        }
+                        primary.localPort
+                    }
                 } catch (failure: IOException) {
                     if (route.proxyPort != null)
                         throw TunnelFailure(R.string.warped_socks_bind_failed)
@@ -343,7 +348,7 @@ internal class TunnelSession(
             val progress = HandoffProgress(chain.permanentPort != null)
             if (blockedDuringRetry()) return TunnelFailure(profile.startupError())
             event("CORE_START")
-            handle = engine.start(plan.arguments, plan.manual, udpHandoff)
+            handle = engine.start(plan.arguments, plan.manual, udpHandoff, route.localProxy)
             if (!NativeBinding.available) event("HANDSHAKE")
             val started = clock.markNow()
             while (true) {
@@ -388,7 +393,8 @@ internal class TunnelSession(
                     stopAttempt(previous, proxyActive = false)
                     currentCoroutineContext().ensureActive()
                     if (blockedDuringRetry()) return TunnelFailure(profile.startupError())
-                    handle = engine.start(retry.arguments, retry.manual, udpHandoff)
+                    handle =
+                        engine.start(retry.arguments, retry.manual, udpHandoff, route.localProxy)
                     continue
                 }
                 when (transition) {

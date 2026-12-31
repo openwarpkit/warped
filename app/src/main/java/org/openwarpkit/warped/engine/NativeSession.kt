@@ -30,6 +30,18 @@ internal object NativeBinding {
 internal fun EngineRequest.payload(): ByteArray = buildJsonObject {
     put("arguments", JsonArray(coreArguments().map { JsonPrimitive(it) }))
     if (udpHandoff) put("udp_handoff", true)
+    localProxy?.let { proxy ->
+        putJsonObject("local_proxy") {
+            put("http_only", proxy.socksPort == null)
+            put("allow_socks4", proxy.allowSocks4)
+            proxy.credentials?.let { login ->
+                putJsonObject("credentials") {
+                    put("username", login.username)
+                    put("password", login.password)
+                }
+            }
+        }
+    }
     manual?.let { noise ->
         putJsonObject("manual") {
             put("jc", noise.jc)

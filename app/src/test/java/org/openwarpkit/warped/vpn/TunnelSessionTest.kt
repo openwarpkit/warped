@@ -36,6 +36,7 @@ import org.openwarpkit.warped.engine.EngineState
 import org.openwarpkit.warped.model.Carrier
 import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Handshake
+import org.openwarpkit.warped.model.LocalProxy
 import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.Protocol
@@ -100,7 +101,7 @@ class TunnelSessionTest {
                 emptySet(),
                 false,
                 false,
-                proxyPort = proxyPort,
+                localProxy = proxyPort?.let { LocalProxy(it) },
             )
         private val engine = AetherEngine { request ->
             check(!forwarding)

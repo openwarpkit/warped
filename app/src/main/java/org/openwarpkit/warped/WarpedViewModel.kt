@@ -300,7 +300,7 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
         val old = repo.read().settings
         val modeChanged = settings.proxyMode != old.proxyMode
         if (
-            (modeChanged || old.proxyPort != settings.proxyPort) &&
+            (modeChanged || old.localProxy != settings.localProxy) &&
                 application.status.value.phase.isRunning
         ) {
             fail(R.string.warped_socks_busy)

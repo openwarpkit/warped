@@ -3,6 +3,7 @@ package org.openwarpkit.warped.engine
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
+import org.openwarpkit.warped.model.LocalProxy
 
 enum class EngineState {
     STARTING,
@@ -33,6 +34,7 @@ internal class EngineRequest(
     val arguments: List<String>,
     val manual: ManualNoise?,
     val udpHandoff: Boolean = false,
+    val localProxy: LocalProxy? = null,
 ) {
     val bind = option("--bind")
     val config = option("--config")?.let(::File)
@@ -52,6 +54,11 @@ internal class EngineRequest(
                 !bind.startsWith("127.0.0.1:") ||
                 bind.substringAfter(':').toIntOrNull() !in 1..65535 ||
                 arguments.count { it == "--bind" } != 1
+        )
+            return "INVALID_BIND"
+        if (
+            "--http-proxy" in arguments ||
+                (localProxy != null && bind != "127.0.0.1:${localProxy.primaryPort}")
         )
             return "INVALID_BIND"
         if (config?.isAbsolute != true || libraryDirectory?.isAbsolute != true)
@@ -76,6 +83,10 @@ internal class EngineRequest(
 
     fun coreArguments(): List<String> = buildList {
         addAll(arguments)
+        localProxy?.secondaryPort?.let { port ->
+            add("--http-proxy")
+            add("127.0.0.1:$port")
+        }
         if ("--stats" !in arguments) add("--stats")
         if ("--stats-secs" !in arguments) {
             add("--stats-secs")
@@ -103,9 +114,10 @@ class AetherEngine internal constructor(private val open: (EngineRequest) -> Eng
         arguments: List<String>,
         manual: ManualNoise? = null,
         udpHandoff: Boolean = false,
+        localProxy: LocalProxy? = null,
     ): Long {
         check(current == 0L)
-        val request = EngineRequest(arguments.toList(), manual, udpHandoff)
+        val request = EngineRequest(arguments.toList(), manual, udpHandoff, localProxy)
         val invalid = request.validate()
         current = nextHandle.incrementAndGet()
         if (invalid != null) {
@@ -156,6 +168,7 @@ class AetherEngine internal constructor(private val open: (EngineRequest) -> Eng
 private fun openEngine(request: EngineRequest): EngineSession =
     when {
         NativeBinding.available -> NativeSession(request)
+        request.localProxy != null -> FailedSession("CORE_ABI")
         request.option("--warped-doh") != null -> FailedSession("CORE_DNS")
         request.manual != null -> FailedSession("MANUAL_UNAVAILABLE")
         else -> CliSession(request)

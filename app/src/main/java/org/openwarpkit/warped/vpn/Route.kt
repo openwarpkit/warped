@@ -3,6 +3,7 @@ package org.openwarpkit.warped.vpn
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import org.openwarpkit.warped.model.Handshake
+import org.openwarpkit.warped.model.LocalProxy
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.SplitMode
 import org.openwarpkit.warped.model.WarpProfile
@@ -130,8 +131,11 @@ internal data class Route(
     val monitor: Boolean,
     val includedApps: Set<String>? = null,
     val entries: EntryPlan = EntryPlan(),
-    val proxyPort: Int? = null,
+    val localProxy: LocalProxy? = null,
 ) {
+    val proxyPort
+        get() = localProxy?.primaryPort
+
     val missingServer: Boolean
         get() = profile?.handshake == Handshake.SUBSCRIPTION && server == null
 }
@@ -182,6 +186,6 @@ internal fun WarpData.route(request: Request, network: Uplink): Route {
             !settings.proxyMode && settings.splitMode == SplitMode.INCLUDE
         },
         profile?.let { entryPlan(it) } ?: EntryPlan(),
-        settings.proxyPort.takeIf { settings.proxyMode },
+        settings.localProxy,
     )
 }

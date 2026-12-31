@@ -154,11 +154,30 @@ data class WarpSettings(
     val proxyMode: Boolean = false,
     val proxyPort: Int = 1080,
     val testUrl: String = PingTarget.GOOGLE,
+    val socksEnabled: Boolean = true,
+    val httpEnabled: Boolean = !proxyMode && proxyPort != 8080,
+    val httpPort: Int = 8080,
+    val allowSocks4: Boolean = false,
+    val proxyCredentials: ProxyCredentials? = null,
 ) {
     init {
         require(PingTarget.parse(testUrl) != null)
-        require(proxyPort in PROXY_PORTS && !(proxyMode && killSwitch))
+        require(proxyPort in PROXY_PORTS && httpPort in PROXY_PORTS && !(proxyMode && killSwitch))
+        require(socksEnabled || httpEnabled)
+        require(!socksEnabled || !httpEnabled || proxyPort != httpPort)
+        require(!allowSocks4 || (socksEnabled && proxyCredentials == null))
     }
+
+    internal val localProxy: LocalProxy?
+        get() =
+            if (proxyMode)
+                LocalProxy(
+                    proxyPort.takeIf { socksEnabled },
+                    httpPort.takeIf { httpEnabled },
+                    allowSocks4,
+                    proxyCredentials,
+                )
+            else null
 
     companion object {
         val PROXY_PORTS = 1024..65535

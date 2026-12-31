@@ -31,11 +31,11 @@ internal fun Socket.connectThroughProxy(
     val input = DataInputStream(getInputStream())
     output.write(byteArrayOf(5, 1, 2))
     check(input.readUnsignedShort() == 0x0502)
+    val name = user.encodeToByteArray()
+    val secret = password.encodeToByteArray()
+    require(name.size in 1..255 && secret.size in 1..255)
     output.write(
-        byteArrayOf(1, user.length.toByte()) +
-            user.encodeToByteArray() +
-            byteArrayOf(password.length.toByte()) +
-            password.encodeToByteArray(),
+        byteArrayOf(1, name.size.toByte()) + name + byteArrayOf(secret.size.toByte()) + secret,
     )
     check(input.readUnsignedShort() == 0x0100)
     output.write(
@@ -54,7 +54,7 @@ internal fun Socket.connectThroughProxy(
     input.readFully(ByteArray(length + 2))
 }
 
-private fun InputStream.httpLine(limit: Int): String {
+internal fun InputStream.httpLine(limit: Int): String {
     val line = StringBuilder()
     while (line.length < limit) {
         val byte = read()
@@ -69,11 +69,12 @@ private fun InputStream.httpLine(limit: Int): String {
     error("HTTP_HEADERS")
 }
 
-private fun InputStream.responseBody(target: PingTarget): Int {
+internal fun InputStream.responseBody(target: PingTarget, expected: Int? = null): Int {
     val status = httpLine(HEADER_LIMIT)
     check(status.startsWith("HTTP/1.1 "))
     val code = status.substringAfter(' ').substringBefore(' ').toIntOrNull()
     check(code != null && code in 200..299 && (!target.requireNoContent || code == 204))
+    if (expected != null) check(code == expected)
     var remaining = HEADER_LIMIT - status.length - 2
     var length: Int? = null
     var chunked = false
@@ -101,10 +102,14 @@ private fun InputStream.responseBody(target: PingTarget): Int {
     }
 }
 
-private fun InputStream.drainBody(length: Int) {
+internal fun InputStream.drainBody(
+    length: Int,
+    destination: OutputStream? = null,
+    limit: Int = BODY_LIMIT,
+) {
     if (length == 0) return
     val buffer = ByteArray(8192)
-    var remaining = BODY_LIMIT
+    var remaining = limit
     fun drain(size: Int) {
         check(size in 0..remaining)
         remaining -= size
@@ -112,6 +117,7 @@ private fun InputStream.drainBody(length: Int) {
         while (left > 0) {
             val n = read(buffer, 0, minOf(left, buffer.size))
             check(n > 0)
+            destination?.write(buffer, 0, n)
             left -= n
         }
     }

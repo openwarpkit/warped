@@ -362,7 +362,7 @@ private class TunnelController(private val owner: Service) : ContextWrapper(owne
                     File(warped.noBackupFilesDir, "identities"),
                     applicationInfo.nativeLibraryDir,
                     engine = engineFor(profile.carrier),
-                    lookup = ::lookupExit,
+                    lookup = { port -> lookupExit(port, route.localProxy) },
                     entryEngine = { slot -> entryEngine(slot) },
                     log = warped.log,
                     isWifiAccessBlocked = { uplinks.isBlocked(route.uplink) },
