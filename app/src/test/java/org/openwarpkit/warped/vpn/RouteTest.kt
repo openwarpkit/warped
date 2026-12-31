@@ -24,6 +24,40 @@ class RouteTest {
     private val data = WarpData(listOf(default, alternate), settings = settings)
 
     @Test
+    fun displayEditsKeepTheActiveSessionWhileRouteChangesRestartIt() {
+        val request = Request.Manual(default.id, wifi.id)
+        val original = data.route(request, wifi)
+        val renamed = data.save(default.copy(name = "Renamed"))
+        val moved = renamed.groupProfiles(setOf(default.id), "Office")
+        assertEquals("Renamed", moved.route(request, wifi).profile?.name)
+        assertEquals("Office", moved.route(request, wifi).profile?.group)
+        assertEquals(original.connectionKey(), renamed.route(request, wifi).connectionKey())
+        assertEquals(original.connectionKey(), moved.route(request, wifi).connectionKey())
+        assertNotEquals(original.connectionKey(), data.route(request, mobile).connectionKey())
+        assertNotEquals(
+            original.connectionKey(),
+            data.save(default.copy(dns = "1.1.1.1")).route(request, wifi).connectionKey(),
+        )
+        assertNotEquals(
+            original.connectionKey(),
+            data.route(Request.Manual(alternate.id, wifi.id), wifi).connectionKey(),
+        )
+    }
+
+    @Test
+    fun entryNamesAndGroupsDoNotChangeTheActiveRoute() {
+        val request = Request.Manual(default.id, wifi.id)
+        val initial = data.save(default.copy(entryProfileId = alternate.id))
+        val before = initial.route(request, wifi)
+        assertTrue(before.entries.valid)
+        assertEquals(alternate.id, before.entries.permanentId)
+        val moved = initial.save(alternate.copy(name = "Entry", group = "Office"))
+        assertEquals(before.connectionKey(), moved.route(request, wifi).connectionKey())
+        val edited = moved.save(alternate.copy(dns = "1.1.1.1"))
+        assertNotEquals(before.connectionKey(), edited.route(request, wifi).connectionKey())
+    }
+
+    @Test
     fun wifiAccessOpensOnlyAfterAndroidUnblocksTheSameNetwork() = runBlocking {
         val tracker = UplinkTracker()
         tracker.update(wifi, true, true)

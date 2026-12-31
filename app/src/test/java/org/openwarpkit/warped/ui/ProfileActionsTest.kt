@@ -36,6 +36,18 @@ class ProfileActionsTest {
     }
 
     @Test
+    fun renamingALegacyProfileDoesNotApplyGeneratedNoiseSettings() {
+        val saved = a.copy(protocol = Protocol.WIREGUARD, noise = Noise.FIREWALL)
+        val draft = ProfileDraft(saved, false)
+        draft.profile = draft.profile.copy(name = "Office", group = "Work")
+        draft.populateEndpoints()
+        assertEquals(saved.copy(name = "Office", group = "Work"), draft.candidate())
+        draft.count = "9"
+        assertEquals(Noise.MANUAL, draft.candidate().noise)
+        assertEquals(9, draft.candidate().manual.jc)
+    }
+
+    @Test
     fun newEndpointChangesOnlyWhenRequestedAndCannotPersistBlank() {
         val draft = ProfileDraft(null, false, existing = listOf(WarpProfile(name = "WARP")))
         assertEquals("WARP 2", draft.profile.name)

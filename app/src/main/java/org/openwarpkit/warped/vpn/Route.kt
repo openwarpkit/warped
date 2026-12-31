@@ -135,6 +135,18 @@ internal data class Route(
         get() = profile?.handshake == Handshake.SUBSCRIPTION && server == null
 }
 
+internal fun Route.connectionKey(): Route =
+    copy(
+        profile = profile?.copy(name = "", group = ""),
+        entries =
+            entries.copy(
+                nodes =
+                    entries.nodes.mapValues { (_, node) ->
+                        node.copy(profile = node.profile.copy(name = "", group = ""))
+                    },
+            ),
+    )
+
 internal fun WarpData.route(request: Request, network: Uplink): Route {
     val enabled =
         settings.autoConnect &&

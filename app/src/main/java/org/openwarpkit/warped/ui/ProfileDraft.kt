@@ -53,7 +53,7 @@ private class OuterOptions(
 )
 
 internal class ProfileDraft(
-    original: WarpProfile?,
+    private val original: WarpProfile?,
     val dnsOnly: Boolean,
     initialProtocol: Protocol = Protocol.MASQUE_H3,
     existing: List<WarpProfile> = emptyList(),
@@ -269,6 +269,14 @@ internal class ProfileDraft(
 
     fun candidate(): WarpProfile {
         val manual = manualSettings()
+        if (
+            original != null &&
+                initial.noise != original.noise &&
+                profile == initial.copy(name = profile.name, group = profile.group) &&
+                manual == initial.manual &&
+                proxy.text.toString() == initial.proxyUrl
+        )
+            return original.copy(name = profile.name, group = profile.group).normalized()
         val keep = profile.noise == Noise.MANUAL || manual.toNoise().isValid()
         return profile
             .copy(

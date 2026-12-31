@@ -30,12 +30,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
 import org.openwarpkit.warped.MainActivity
 import org.openwarpkit.warped.R
 import org.openwarpkit.warped.VpnStatus
+import org.openwarpkit.warped.control.WarpTile
 import org.openwarpkit.warped.control.WarpWidget
 import org.openwarpkit.warped.engine.engineFor
 import org.openwarpkit.warped.engine.entryEngine
@@ -47,6 +49,7 @@ import org.openwarpkit.warped.warped
 class WarpVpnService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val requests = MutableStateFlow<VpnStart?>(null)
+    private val notice = MutableStateFlow<Pair<String?, Int>?>(null)
     private val network = MutableStateFlow(Uplink(0, Transport.NONE))
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
@@ -94,6 +97,23 @@ class WarpVpnService : VpnService() {
                 NotificationManager.IMPORTANCE_LOW,
             ),
         )
+        scope.launch {
+            combine(notice, warped.repository.data) { message, data ->
+                    message?.let { (id, label) ->
+                        data?.profiles?.find { it.id == id }?.name to label
+                    }
+                }
+                .distinctUntilChanged()
+                .collect { message ->
+                    if (message != null) {
+                        notifications.notify(
+                            NOTIFICATION,
+                            notification(message.first, message.second),
+                        )
+                        WarpTile.refresh(this@WarpVpnService)
+                    }
+                }
+        }
         val request =
             NetworkRequest.Builder()
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -119,7 +139,9 @@ class WarpVpnService : VpnService() {
                         ) { start, data, net ->
                             start.attempt to data.route(start.request, net)
                         }
-                        .distinctUntilChanged()
+                        .distinctUntilChangedBy { (attempt, route) ->
+                            attempt to route.connectionKey()
+                        }
                         .collectLatest { (number, route) -> serve(bridge, route, number) }
                 } catch (e: CancellationException) {
                     throw e
@@ -172,6 +194,7 @@ class WarpVpnService : VpnService() {
         }
         val next = requests.value.next(command, startId, warped.status.value.phase)
         if (next.attempt == startId) {
+            notice.value = null
             startForeground(NOTIFICATION, notification(null, R.string.tunnel_state_starting))
             if (command is Request.Manual) {
                 warped.report(VpnStatus(command.profileId, Phase.STARTING))
@@ -220,7 +243,7 @@ class WarpVpnService : VpnService() {
                 } else {
                     val label =
                         if (route.blockOutside) R.string.lockdown else R.string.auto_tunnel_running
-                    notifications.notify(NOTIFICATION, notification(null, label))
+                    notice.value = null to label
                 }
                 return
             }
@@ -233,7 +256,7 @@ class WarpVpnService : VpnService() {
                 currentCoroutineContext().ensureActive()
                 warped.log.addForProfile("NETWORK_MISSING", profile)
                 warped.report(VpnStatus(profile.id, Phase.RECONNECTING))
-                notifications.notify(NOTIFICATION, notification(profile.name, R.string.no_network))
+                notice.value = profile.id to R.string.no_network
                 return
             }
             var last: Phase? = null
@@ -258,7 +281,7 @@ class WarpVpnService : VpnService() {
                                 Phase.RECONNECTING -> R.string.warped_reconnecting
                                 else -> R.string.tunnel_state_starting
                             }
-                        notifications.notify(NOTIFICATION, notification(profile.name, label))
+                        notice.value = profile.id to label
                     }
                 }
                 .run()
@@ -293,7 +316,7 @@ class WarpVpnService : VpnService() {
         if (route.blockOutside) warped.log.addForProfile("BLOCKED", route.profile)
         failed(label, route.profile)
         if (route.blockOutside || route.monitor) {
-            notifications.notify(NOTIFICATION, notification(route.profile?.name, label))
+            notice.value = route.profile?.id to label
         } else finishAttempt(number)
     }
 
