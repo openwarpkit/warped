@@ -168,4 +168,114 @@ class ServerCheckTest {
         task.join()
         assertTrue(task.isCancelled)
     }
+
+    @Test
+    fun secondProbeNeedsMemoryAboveTheSystemThreshold() {
+        val mib = 1024L * 1024
+        assertFalse(canRunSecondProbe(true, false, 1024 * mib, 256 * mib))
+        assertFalse(canRunSecondProbe(false, true, 1024 * mib, 256 * mib))
+        assertFalse(canRunSecondProbe(false, false, 320 * mib, 256 * mib))
+        assertTrue(canRunSecondProbe(false, false, 512 * mib, 256 * mib))
+    }
+
+    @Test
+    fun twoBatchesPublishAsSoonAsReadyAndNeverExceedTenChecks() = runBlocking {
+        val releaseFirst = CompletableDeferred<Unit>()
+        val received = mutableListOf<Int>()
+        var checking = 0
+        var peak = 0
+        suspend fun probe(batch: List<SubscriptionServer>): List<Int> {
+            checking += batch.size
+            peak = maxOf(peak, checking)
+            try {
+                assertTrue(batch.size in 1..5)
+                if (batch.first() == nodes.first()) releaseFirst.await()
+                return batch.map { nodes.indexOf(it) }
+            } finally {
+                checking -= batch.size
+            }
+        }
+        withTimeout(3000) {
+            testServers(nodes, ::probe, ::probe) { batch, values ->
+                assertEquals(batch.map { nodes.indexOf(it) }, values)
+                received.addAll(values.filterNotNull())
+                if (batch.last() == nodes.last()) releaseFirst.complete(Unit)
+            }
+        }
+        assertEquals(10, peak)
+        assertEquals((5..11).toList() + (0..4).toList(), received)
+    }
+
+    @Test
+    fun failedSecondProbeRetriesOnlyItsBatchAndRetiresForThisRun() = runBlocking {
+        for (failure in 0..2) {
+            val published = mutableListOf<SubscriptionServer>()
+            var calls = 0
+            val retry = CompletableDeferred<Unit>()
+            testServers(
+                nodes,
+                { batch ->
+                    withTimeout(3000) { retry.await() }
+                    batch.map { 14 }
+                },
+                { _ ->
+                    calls++
+                    retry.complete(Unit)
+                    when (failure) {
+                        0 -> null
+                        1 -> emptyList()
+                        else -> throw java.io.IOException()
+                    }
+                },
+            ) { batch, values ->
+                assertEquals(batch.map { 14 }, values)
+                published.addAll(batch)
+            }
+            assertEquals(1, calls)
+            assertEquals(nodes.size, published.size)
+            assertEquals(nodes.toSet(), published.toSet())
+        }
+    }
+
+    @Test
+    fun genuineTimeoutsAreNotRetriedAndShortListsStayLocal() = runBlocking {
+        var remoteCalls = 0
+        val measured = mutableListOf<SubscriptionServer>()
+        val remote: suspend (List<SubscriptionServer>) -> List<Int?> = { batch ->
+            remoteCalls++
+            List(batch.size) { null }
+        }
+        testServers(nodes.take(5), { batch -> batch.map { 5 } }, remote) { batch, _ ->
+            measured += batch
+        }
+        assertEquals(nodes.take(5), measured)
+        assertEquals(0, remoteCalls)
+        val timeouts = mutableListOf<SubscriptionServer>()
+        testServers(nodes.take(10), { batch -> batch.map { 1 } }, remote) { batch, times ->
+            if (times.all { it == null }) timeouts += batch
+        }
+        assertEquals(1, remoteCalls)
+        assertEquals(nodes.subList(5, 10), timeouts)
+    }
+
+    @Test
+    fun cancellationDoesNotPublishOrScheduleAnotherBatch() = runBlocking {
+        val bothStarted = CompletableDeferred<Unit>()
+        var active = 0
+        var stopped = 0
+        suspend fun slow(batch: List<SubscriptionServer>): List<Int> {
+            active += batch.size
+            if (active == 10) bothStarted.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                stopped += batch.size
+            }
+        }
+        val job = launch { testServers(nodes, ::slow, ::slow) { _, _ -> fail() } }
+        withTimeout(3000) { bothStarted.await() }
+        job.cancelAndJoin()
+        assertEquals(10, active)
+        assertEquals(10, stopped)
+    }
 }

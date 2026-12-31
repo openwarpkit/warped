@@ -445,6 +445,43 @@ class EntryChainTest {
     }
 
     @Test
+    fun parallelMeasurementUsesTheSameEntryForBothProcessesAndFallback() = runBlocking {
+        val lab = Lab()
+        val chain = lab.chain(data.subscriptionEntryPlan(source))
+        val nodes = List(18) { server.copy(id = it.toString()) }
+        val remoteReady = CompletableDeferred<Unit>()
+        val observed = java.util.concurrent.ConcurrentLinkedQueue<Int>()
+        var remoteChecks = 0
+        val received = mutableListOf<String>()
+        measureWithEntry(
+            nodes,
+            chain,
+            { batch, port ->
+                observed.add(checkNotNull(port))
+                withTimeout(3000) { remoteReady.await() }
+                batch.map { 1 }
+            },
+            { _, port ->
+                observed.add(checkNotNull(port))
+                remoteChecks++
+                remoteReady.complete(Unit)
+                null
+            },
+        ) { batch, values ->
+            assertEquals(batch.map { 1 }, values)
+            received += batch.map { it.id }
+        }
+        assertEquals(1, remoteChecks)
+        assertEquals(1, observed.distinct().size)
+        assertEquals(5, observed.size)
+        assertEquals(nodes.size, received.size)
+        assertEquals(nodes.map { it.id }.toSet(), received.toSet())
+        assertEquals(1, lab.sessions.size)
+        assertEquals(listOf(0), lab.closes)
+        assertNull(chain.handshakePort)
+    }
+
+    @Test
     fun losingMeasurementEntryNeverPublishesSuccessOrNoResponse() = runBlocking {
         val lab = Lab()
         val chain = lab.chain(data.subscriptionEntryPlan(source))

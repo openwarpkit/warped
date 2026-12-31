@@ -66,6 +66,11 @@
         </service>
 
         <service
+            android:name="org.openwarpkit.warped.subscription.ServerProbeService"
+            android:exported="false"
+            android:process=":probes" />
+
+        <service
             android:name="org.openwarpkit.warped.engine.TorCoreService"
             android:exported="false"
             android:process=":tor" />

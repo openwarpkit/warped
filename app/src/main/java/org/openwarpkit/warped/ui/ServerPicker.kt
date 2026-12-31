@@ -31,11 +31,17 @@ import java.io.File
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.openwarpkit.warped.R
@@ -44,10 +50,12 @@ import org.openwarpkit.warped.engine.entryEngine
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.storage.WarpData
+import org.openwarpkit.warped.subscription.SecondProbe
 import org.openwarpkit.warped.subscription.Subscription
 import org.openwarpkit.warped.subscription.SubscriptionError
 import org.openwarpkit.warped.subscription.SubscriptionException
 import org.openwarpkit.warped.subscription.SubscriptionServer
+import org.openwarpkit.warped.subscription.XRAY_PROBE_BATCH_SIZE
 import org.openwarpkit.warped.subscription.XrayHandshakeHelper
 import org.openwarpkit.warped.vpn.EntryChain
 import org.openwarpkit.warped.vpn.EntryError
@@ -154,6 +162,7 @@ internal class ServerResults : ViewModel() {
         val app = request.app
         val job =
             viewModelScope.launch(start = CoroutineStart.LAZY) {
+                val second = SecondProbe(app)
                 try {
                     request.ensureCurrent()
                     val chain =
@@ -170,6 +179,10 @@ internal class ServerResults : ViewModel() {
                         { batch, port ->
                             request.ensureCurrent()
                             helper.measure(batch, port)
+                        },
+                        secondary = { batch, port ->
+                            request.ensureCurrent()
+                            second.measure(batch, port)
                         },
                     ) { batch, values ->
                         request.ensureCurrent()
@@ -191,6 +204,7 @@ internal class ServerResults : ViewModel() {
                     app.log.add("PROXY_FAILED")
                     app.error.compareAndSet(null, R.string.warped_proxy_failed)
                 } finally {
+                    second.close()
                     if (task === currentCoroutineContext()[Job]) {
                         pending = emptySet()
                         task = null
@@ -221,35 +235,41 @@ internal suspend fun measureWithEntry(
     servers: List<SubscriptionServer>,
     chain: EntryChain,
     measure: suspend (List<SubscriptionServer>, Int?) -> List<Int?>,
+    secondary: (suspend (List<SubscriptionServer>, Int?) -> List<Int?>?)? = null,
     publish: (List<SubscriptionServer>, List<Int?>) -> Unit,
 ) {
+    val poll = Mutex()
+    suspend fun checkEntry() = poll.withLock { chain.checkAlive() }
+    suspend fun <T> checked(probe: suspend (Int?) -> T): T =
+        withContext(Dispatchers.IO) {
+            checkEntry()
+            val values = probe(chain.handshakePort)
+            checkEntry()
+            values
+        }
     try {
         chain.start()
         testServers(
             servers,
             { batch ->
-                withContext(Dispatchers.IO) {
-                    chain.checkAlive()
-                    val port = chain.handshakePort
-                    val values =
-                        try {
-                            measure(batch, port)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            if (port == null || e is EntryException) throw e
-                            chain.checkAlive()
-                            if (
-                                e is SubscriptionException &&
-                                    e.reason == SubscriptionError.ALREADY_RUNNING
-                            )
-                                throw EntryException(EntryError.UNAVAILABLE)
-                            throw EntryException(EntryError.FAILED)
-                        }
-                    chain.checkAlive()
-                    values
+                checked { port ->
+                    try {
+                        measure(batch, port)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (port == null || e is EntryException) throw e
+                        checkEntry()
+                        if (
+                            e is SubscriptionException &&
+                                e.reason == SubscriptionError.ALREADY_RUNNING
+                        )
+                            throw EntryException(EntryError.UNAVAILABLE)
+                        throw EntryException(EntryError.FAILED)
+                    }
                 }
             },
+            secondary?.let { probe -> { batch -> checked { port -> probe(batch, port) } } },
             publish,
         )
     } finally {
@@ -257,27 +277,74 @@ internal suspend fun measureWithEntry(
     }
 }
 
+private class ProbeBatch(
+    val servers: List<SubscriptionServer>,
+    val values: List<Int?>?,
+    val secondary: Boolean,
+)
+
 internal suspend fun testServers(
     servers: List<SubscriptionServer>,
     measure: suspend (List<SubscriptionServer>) -> List<Int?>,
+    secondary: (suspend (List<SubscriptionServer>) -> List<Int?>?)? = null,
     publish: (List<SubscriptionServer>, List<Int?>) -> Unit,
-) {
-    for (batch in servers.chunked(5)) {
+) = coroutineScope {
+    val queue = ArrayDeque(servers.chunked(XRAY_PROBE_BATCH_SIZE))
+    var primary: Deferred<ProbeBatch>? = null
+    var extra: Deferred<ProbeBatch>? = null
+    var parallel = secondary
+
+    fun startBatch(
+        probe: suspend (List<SubscriptionServer>) -> List<Int?>?,
+        additional: Boolean,
+    ): Deferred<ProbeBatch> {
+        val batch = queue.removeFirst()
+        return async {
+            val values =
+                try {
+                    probe(batch)?.also { check(it.size == batch.size) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: EntryException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (
+                        additional ||
+                            (e is SubscriptionException &&
+                                e.reason == SubscriptionError.ALREADY_RUNNING)
+                    )
+                        null
+                    else List(batch.size) { null }
+                }
+            ProbeBatch(batch, values, additional)
+        }
+    }
+
+    while (queue.isNotEmpty() || primary != null || extra != null) {
         currentCoroutineContext().ensureActive()
-        val results =
-            try {
-                measure(batch).also { check(it.size == batch.size) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: EntryException) {
-                throw e
-            } catch (e: Exception) {
-                if (e is SubscriptionException && e.reason == SubscriptionError.ALREADY_RUNNING)
-                    return
-                List(batch.size) { null }
+        if (primary == null && queue.isNotEmpty()) primary = startBatch(measure, false)
+        if (extra == null && queue.isNotEmpty()) parallel?.let { extra = startBatch(it, true) }
+        val done =
+            select<ProbeBatch> {
+                primary?.onAwait {
+                    primary = null
+                    it
+                }
+                extra?.onAwait {
+                    extra = null
+                    it
+                }
             }
         currentCoroutineContext().ensureActive()
-        publish(batch, results)
+        if (done.values != null) {
+            publish(done.servers, done.values)
+        } else if (done.secondary) {
+            parallel = null
+            queue.addFirst(done.servers)
+        } else {
+            extra?.cancel()
+            break
+        }
     }
 }
 

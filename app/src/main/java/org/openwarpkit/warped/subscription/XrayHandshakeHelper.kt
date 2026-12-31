@@ -30,6 +30,8 @@ import kotlinx.serialization.json.putJsonObject
 import libXray.LibXray
 import org.openwarpkit.warped.model.validProxy
 
+internal const val XRAY_PROBE_BATCH_SIZE = 5
+
 internal interface HandshakeHelper {
     val udpHandoff: Boolean
         get() = false
@@ -142,7 +144,7 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
         upstreamPort: Int?,
     ): List<Int?> =
         withContext(Dispatchers.IO) {
-            require(servers.size in 1..5)
+            require(servers.size in 1..XRAY_PROBE_BATCH_SIZE)
             mutex.withLock {
                 currentCoroutineContext().ensureActive()
                 if (active != null || running()) {

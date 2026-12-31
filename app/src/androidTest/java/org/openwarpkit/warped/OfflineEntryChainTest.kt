@@ -21,6 +21,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -34,8 +35,13 @@ import org.openwarpkit.warped.engine.EntryCore2
 import org.openwarpkit.warped.engine.EntryCore3
 import org.openwarpkit.warped.engine.entryEngine
 import org.openwarpkit.warped.model.WarpProfile
+import org.openwarpkit.warped.subscription.SecondProbe
+import org.openwarpkit.warped.subscription.ServerProbeService
+import org.openwarpkit.warped.subscription.ShareLink
 import org.openwarpkit.warped.subscription.SubscriptionImporter
 import org.openwarpkit.warped.subscription.XrayHandshakeHelper
+import org.openwarpkit.warped.subscription.canRunSecondProbe
+import org.openwarpkit.warped.ui.testServers
 import org.openwarpkit.warped.vpn.plan
 
 @RunWith(AndroidJUnit4::class)
@@ -208,6 +214,72 @@ class OfflineEntryChainTest {
                     async(Dispatchers.IO) { helper.measure(listOf(server), entry.localPort) }
                 entry.accept().use { it.expectVless(user, target.localPort) }
                 assertNull(results.await().single())
+            }
+            try {
+                target.accept().use { fail("PING_DIRECT") }
+            } catch (_: SocketTimeoutException) {}
+        }
+    }
+
+    @Test(timeout = 25_000)
+    fun tenSimultaneousProbesReachOnlyTheSelectedEntry() = runBlocking {
+        val service =
+            context.packageManager.getServiceInfo(
+                ComponentName(context, ServerProbeService::class.java),
+                0,
+            )
+        assertFalse(service.exported)
+        assertEquals("${context.packageName}:probes", service.processName)
+        val manager = context.getSystemService(ActivityManager::class.java)
+        val info = ActivityManager.MemoryInfo()
+        manager.getMemoryInfo(info)
+        assumeTrue(
+            canRunSecondProbe(
+                manager.isLowRamDevice,
+                info.lowMemory,
+                info.availMem,
+                info.threshold,
+            ),
+        )
+        ServerSocket(0, 1, loop).use { target ->
+            target.soTimeout = 250
+            ServerSocket(0, 16, loop).use { entry ->
+                entry.soTimeout = 3500
+                val users = List(10) { UUID.randomUUID() }
+                val servers = users.map { user ->
+                    checkNotNull(
+                        ShareLink.parse("vless://$user@127.0.0.1:${target.localPort}?type=tcp"),
+                    )
+                }
+                val helper = XrayHandshakeHelper()
+                SecondProbe(context).use { secondary ->
+                    val results =
+                        async(Dispatchers.IO) {
+                            val answered = mutableListOf<String>()
+                            testServers(
+                                servers,
+                                { batch -> helper.measure(batch, entry.localPort) },
+                                { batch ->
+                                    withContext(Dispatchers.IO) {
+                                        secondary.measure(batch, entry.localPort)
+                                    }
+                                },
+                            ) { batch, delays ->
+                                assertEquals(batch.map { null }, delays)
+                                answered += batch.map { it.id }
+                            }
+                            answered
+                        }
+                    val accepted = mutableListOf<Socket>()
+                    try {
+                        repeat(10) { accepted += entry.accept() }
+                    } finally {
+                        accepted.forEach { it.close() }
+                    }
+                    val ids = results.await()
+                    assertEquals(10, ids.size)
+                    assertEquals(servers.map { it.id }.toSet(), ids.toSet())
+                }
             }
             try {
                 target.accept().use { fail("PING_DIRECT") }
