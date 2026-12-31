@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.InetAddress
 import org.openwarpkit.warped.engine.entryCapacity
 import org.openwarpkit.warped.model.Handshake
+import org.openwarpkit.warped.model.ProfileGenerator
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.isIpLiteral
 import org.openwarpkit.warped.model.validationError
@@ -65,9 +66,12 @@ internal fun WarpData.subscriptionEntryPlan(source: Subscription): EntryPlan {
 }
 
 private fun WarpData.sourceEntry(profile: WarpProfile): String? =
-    if (profile.handshake == Handshake.SUBSCRIPTION)
-        subscriptions.firstOrNull { it.id == profile.subscriptionId }?.entryProfileId
-    else null
+    when (profile.handshake) {
+        Handshake.SUBSCRIPTION ->
+            subscriptions.firstOrNull { it.id == profile.subscriptionId }?.entryProfileId
+        Handshake.PSIPHON -> settings.psiphonEntries[profile.region.uppercase()]
+        else -> null
+    }
 
 private class EntryGraph(private val data: WarpData) {
     private var rootId: String? = null
@@ -122,8 +126,9 @@ private fun WarpProfile.checkGateway() {
     }
 }
 
-private fun String.publicEndpoint(): Boolean {
+internal fun String.publicEndpoint(): Boolean {
     val host = trim().substringBeforeLast(':').removeSurrounding("[", "]")
+    if (host == ProfileGenerator.WARP_HOST) return true
     if (!host.isIpLiteral()) return false
     val ip = InetAddress.getByName(host)
     if (

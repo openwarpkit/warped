@@ -277,7 +277,7 @@ class ReadmeGalleryTest {
         try {
             if (!wasAwake) compose.runOnIdle { activity.window.addFlags(awake) }
             runBlocking { repo.change { fixture } }
-            val active = hasText("example.org • Stockholm", substring = true)
+            val active = hasText("Stockholm", substring = true)
             waitFor(active)
             app.report(
                 VpnStatus(
@@ -285,7 +285,8 @@ class ReadmeGalleryTest {
                     Phase.CONNECTED,
                     81037,
                     7854231,
-                    ExitLocation.Known("203.0.113.24", "SE"),
+                    ExitLocation.Known("203.0.113.24", "SE", "ARN"),
+                    connectedSeconds = 283,
                 ),
             )
             compose.waitUntil(12_000) {

@@ -18,22 +18,19 @@ internal class TunBridge(private val service: VpnService) : AutoCloseable, Tunne
         tun.establish(TunPlan(name, dns, route))
     }
 
-    private fun prepare(plan: TunPlan, active: Boolean): TunRequest<ParcelFileDescriptor> {
-        val builder =
-            service
-                .Builder()
-                .setSession(plan.name)
-                .setMtu(MTU)
-                .addAddress(V4, 32)
-                .addAddress(V6, 128)
-                .addRoute("0.0.0.0", 0)
-                .addRoute("::", 0)
-                .setBlocking(false)
+    private fun prepare(
+        plan: TunPlan,
+        active: Boolean,
+        repeatFirst: Boolean,
+    ): TunRequest<ParcelFileDescriptor> {
+        val builder = service.Builder().setSession(plan.name).setMtu(MTU).setBlocking(false)
+        if (!active || plan.ipv4) builder.addAddress(V4, 32).addRoute("0.0.0.0", 0)
+        if (!active || plan.ipv6) builder.addAddress(V6, 128).addRoute("::", 0)
         if (!active) builder.addRoute(plan.pendingDns, 32)
         for (address in plan.dns(active)) builder.addDnsServer(address)
         val packages = service.packageManager
         val uids = mutableMapOf<String, Int>()
-        plan.applyApplications(service.packageName) { app, include ->
+        plan.applyApplications(service.packageName, repeatFirst) { app, include ->
             try {
                 val uid = packages.getPackageUid(app, 0)
                 if (uid < 0) return@applyApplications false

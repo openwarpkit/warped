@@ -45,6 +45,7 @@ import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.ManualSettings
 import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.ProfileGenerator
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.SplitMode
 import org.openwarpkit.warped.model.WarpProfile
@@ -537,11 +538,37 @@ class WifiSessionTest {
     }
 
     private fun recordCodes() {
-        val codes = app.log.events.value.map { it.code }
+        val events = app.log.events.value
+        val codes = events.map { it.code }
+        val start = events.firstOrNull()?.timestamp?.toEpochMilli() ?: 0L
+        events.forEachIndexed { index, event ->
+            record("evt_${index}_${event.code.name}", event.timestamp.toEpochMilli() - start)
+        }
         codes.lastOrNull()?.let { record("lastCode_${it.name}", 1) }
         for ((code, count) in codes.groupingBy { it }.eachCount()) {
             record("code_${code.name}", count.toLong())
         }
+    }
+
+    private fun checkFirstAttempts(count: Int) {
+        val codes = app.log.events.value.map { it.code }
+        val failures =
+            setOf(
+                ConnectionCode.RETRY_GATEWAY,
+                ConnectionCode.CORE_MASQUE,
+                ConnectionCode.HANDOFF_FAILED,
+                ConnectionCode.HANDSHAKE_FAILED,
+                ConnectionCode.GATEWAY_TIMEOUT,
+            )
+        check(codes.none { it in failures })
+        for (event in
+            listOf(
+                ConnectionCode.CORE_START,
+                ConnectionCode.HANDSHAKE,
+                ConnectionCode.HANDSHAKE_DONE,
+                ConnectionCode.CONNECTED,
+            )) check(codes.count { it == event } == count)
+        record("firstAttempts", count.toLong())
     }
 
     @Test
@@ -605,8 +632,25 @@ class WifiSessionTest {
                             serverId = checkNotNull(second.selectedId),
                         )
                     }
-                    else -> checkNotNull(original.defaultProfile)
+                    else ->
+                        checkNotNull(original.defaultProfile).let { source ->
+                            if (args.getString("generatedPeer") == "true") {
+                                source.copy(
+                                    endpoint = ProfileGenerator.endpoint(Protocol.MASQUE_H3),
+                                    generatedEndpoint = true,
+                                )
+                            } else source
+                        }
                 }
+            record(
+                "peerKind",
+                when {
+                    profile.endpoint.isBlank() -> 0L
+                    profile.generatedEndpoint -> 1L
+                    else -> 2L
+                },
+            )
+            record("defaultDns", if (profile.dns.isBlank()) 1L else 0L)
             val sources =
                 if (virtual) emptyList()
                 else {
@@ -673,6 +717,10 @@ class WifiSessionTest {
                             )
                             record("entryReady", 1)
                         }
+                        val cycles =
+                            if (mode == "recovery") {
+                                (args.getString("recoveries")?.toIntOrNull() ?: 1).coerceIn(1, 3)
+                            } else 0
                         when (mode) {
                             "wifi-loss" -> interruptEmulatorWifi()
                             "split" -> changeSplitModes(settings)
@@ -680,7 +728,10 @@ class WifiSessionTest {
                                 for (i in 1..3) interruptAndRecover("restart$i")
                                 interruptAndRecover(exhausted = true)
                             }
-                            "recovery" -> interruptAndRecover()
+                            "recovery" ->
+                                repeat(cycles) { n ->
+                                    interruptAndRecover(if (n == 0) "after" else "after${n+1}")
+                                }
                             "idle" ->
                                 observe(
                                     (args.getString("seconds")?.toIntOrNull() ?: 900).coerceIn(
@@ -710,13 +761,14 @@ class WifiSessionTest {
                         record("lockdown", 1)
                         record("dnsMisses", dnsMisses.toLong())
                         check(dnsMisses == 0)
+                        if (args.getString("verifyFirst") == "true") checkFirstAttempts(cycles + 1)
                     } finally {
                         if (!emulatorLoss) cm.unregisterNetworkCallback(guard)
                     }
                 }
             } finally {
                 withContext(NonCancellable) {
-                    if (virtual) recordCodes()
+                    recordCodes()
                     try {
                         if (app.serviceRunning && app.status.value.phase != Phase.IDLE) {
                             WarpVpnService.disconnect(context)

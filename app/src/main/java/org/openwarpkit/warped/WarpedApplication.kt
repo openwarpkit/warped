@@ -17,8 +17,8 @@ import org.openwarpkit.warped.control.WarpTile
 import org.openwarpkit.warped.control.WarpWidget
 import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.storage.NoticeDismissals
 import org.openwarpkit.warped.storage.WarpRepository
-import org.openwarpkit.warped.ui.isRunning
 
 data class VpnStatus(
     val id: String? = null,
@@ -26,6 +26,7 @@ data class VpnStatus(
     val uploaded: Long = 0,
     val downloaded: Long = 0,
     val exit: ExitLocation? = null,
+    val connectedSeconds: Long = 0,
 )
 
 internal inline fun MutableStateFlow<VpnStatus>.publish(
@@ -35,12 +36,15 @@ internal inline fun MutableStateFlow<VpnStatus>.publish(
 ) {
     val before = getAndUpdate { next }.phase
     if (before == next.phase) return
-    if (before.isRunning != next.phase.isRunning) refreshTile()
+    refreshTile()
     refreshWidget()
 }
 
 open class WarpedApplication : Application() {
     val log = ConnectionLog()
+    internal val dismissedNotices by lazy {
+        NoticeDismissals(getSharedPreferences(NoticeDismissals.FILE, MODE_PRIVATE))
+    }
     val repository by lazy { WarpRepository(this) }
     internal val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     internal val serviceLock = Mutex()

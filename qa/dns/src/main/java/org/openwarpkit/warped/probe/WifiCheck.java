@@ -104,6 +104,8 @@ public final class WifiCheck extends Instrumentation {
             LinkProperties link = cm.getLinkProperties(network);
             if (link == null) return;
             result.putInt("dns", link.getDnsServers().size());
+            result.putInt("vpnNetwork", network.hashCode());
+            result.putInt("tun", link.getInterfaceName() == null ? -1 : link.getInterfaceName().hashCode());
             if (link.getDnsServers().size() == 1) {
                 byte[] address = link.getDnsServers().get(0).getAddress();
                 if (address.length == 4 && address[0] == (byte) 192 && address[1] == 0
@@ -126,7 +128,9 @@ public final class WifiCheck extends Instrumentation {
                     && updated.isPrivateDnsActive() == link.isPrivateDnsActive();
             result.putInt("stable", stable ? 1 : 0);
             URL url = new URL("https://www.cloudflare.com/cdn-cgi/trace");
+            long lookupStart = SystemClock.elapsedRealtime();
             if (network.getAllByName(url.getHost()).length == 0) return;
+            result.putLong("lookupMs", SystemClock.elapsedRealtime() - lookupStart);
             result.putInt("resolved", 1);
             HttpsURLConnection request = (HttpsURLConnection) network.openConnection(url);
             try {

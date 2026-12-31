@@ -32,22 +32,22 @@ class ProfileDraftTest {
         )
 
     @Test
-    fun initialProfileHasAnEditableDefaultOnlyOnFirstCreation() {
-        val first = ProfileDraft(null, false, firstProfile = true)
+    fun newProfilesGetAnEditableUnusedName() {
+        val first = ProfileDraft(null, false)
         assertEquals("WARP", first.candidate().name)
         assertFalse(first.dirty)
         assertNull(first.error(state))
         first.profile = first.profile.copy(name = "")
         assertTrue(first.dirty)
         assertEquals(ProfileError.NAME, first.error(state))
-        assertEquals("", ProfileDraft(null, false).profile.name)
+        assertEquals("WARP 2", ProfileDraft(null, false, existing = listOf(profile)).profile.name)
     }
 
     @Test
     fun newDraftRequiresUniqueNameWhileExistingMayKeepItsName() {
         val draft = ProfileDraft(null, false)
         assertFalse(draft.dirty)
-        assertEquals(ProfileError.NAME, draft.error(state))
+        assertNull(draft.error(state))
         draft.profile = draft.profile.copy(name = "  wArP ", group = "  Home  ")
         assertTrue(draft.dirty)
         val populated = state.copy(profiles = listOf(profile))
@@ -223,10 +223,8 @@ class ProfileDraftTest {
 
     @Test
     fun creationStartsInTheSelectedFamilyAndOffersOnlyMasqueHttpVersions() {
-        val masque =
-            ProfileDraft(null, false, firstProfile = true, initialProtocol = Protocol.MASQUE_H3)
-        val wg =
-            ProfileDraft(null, false, firstProfile = true, initialProtocol = Protocol.WIREGUARD)
+        val masque = ProfileDraft(null, false, initialProtocol = Protocol.MASQUE_H3)
+        val wg = ProfileDraft(null, false, initialProtocol = Protocol.WIREGUARD)
         assertEquals(listOf(Protocol.MASQUE_H3, Protocol.MASQUE_H2), httpProtocols)
         assertEquals(Protocol.MASQUE_H3, masque.candidate().protocol)
         assertEquals(Protocol.WIREGUARD, wg.candidate().protocol)
@@ -267,7 +265,7 @@ class ProfileDraftTest {
     }
 
     @Test
-    fun serverLabelsUseOnlyThePublicHostAndPinnedServer() {
+    fun serverLabelsUseOnlyThePinnedServer() {
         val pinned =
             profile.copy(
                 handshake = Handshake.SUBSCRIPTION,
@@ -275,7 +273,7 @@ class ProfileDraftTest {
                 serverId = source.selectedId,
             )
         val selected = state.copy(subscriptions = listOf(source))
-        assertEquals("example.org • First", pinned.handshakeServerLabel(selected))
+        assertEquals("First", pinned.handshakeServerLabel(selected))
         val single = state.copy(subscriptions = listOf(source.copy(url = null)))
         assertEquals("First", pinned.handshakeServerLabel(single))
         assertNull(pinned.copy(serverId = "missing").handshakeServerLabel(selected))

@@ -30,6 +30,8 @@ import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.storage.WarpRepository
 import org.openwarpkit.warped.ui.control
+import org.openwarpkit.warped.ui.isRunning
+import org.openwarpkit.warped.update.refreshPresets
 import org.openwarpkit.warped.vpn.EntryException
 import org.openwarpkit.warped.vpn.WarpVpnService
 import org.openwarpkit.warped.vpn.messageId
@@ -119,6 +121,8 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
     private var requests = 0
 
     init {
+        if (!BuildConfig.DEBUG)
+            viewModelScope.launch(Dispatchers.IO) { refreshPresets(application) }
         viewModelScope.launch {
             application.status.collect { status ->
                 ui.update {
@@ -128,6 +132,7 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
                         uploaded = status.uploaded,
                         downloaded = status.downloaded,
                         exit = status.exit,
+                        connectedSeconds = status.connectedSeconds,
                     )
                 }
             }
@@ -243,22 +248,48 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
         } else repo.change { it.save(profile) }
     }
 
-    override fun deleteProfile(id: String) = operation {
-        if (repo.read().usesEntry(id)) {
+    override fun deleteProfile(id: String) = deleteProfiles(setOf(id))
+
+    override fun deleteProfiles(ids: Set<String>) = operation {
+        val status = application.status.value
+        if (status.phase.isRunning && status.id in ids) {
+            fail(R.string.delete_active_message)
+            return@operation
+        }
+        if (ids.any(repo.read()::usesEntry)) {
             fail(R.string.warped_entry_in_use)
             return@operation
         }
-        require(repo.read().profiles.any { it.id == id })
-        repo.change { it.removeProfile(id) }
+        repo.change { data ->
+            val now = application.status.value
+            require(!now.phase.isRunning || now.id !in ids)
+            data.removeProfiles(ids)
+        }
         withContext(Dispatchers.IO) {
             val root = application.noBackupFilesDir.resolve("identities").canonicalFile
-            val directory = root.resolve(id).canonicalFile
-            if (
-                directory.parentFile == root && directory.exists() && !directory.deleteRecursively()
-            ) {
-                fail(R.string.warped_save_failed)
+            for (id in ids) {
+                val directory = root.resolve(id).canonicalFile
+                if (
+                    directory.parentFile == root &&
+                        directory.exists() &&
+                        !directory.deleteRecursively()
+                ) {
+                    fail(R.string.warped_save_failed)
+                }
             }
         }
+    }
+
+    override fun groupProfiles(ids: Set<String>, group: String) = operation {
+        repo.change { it.groupProfiles(ids, group) }
+    }
+
+    override fun moveProfile(id: String, targetId: String) = operation {
+        repo.change { it.moveProfile(id, targetId) }
+    }
+
+    override fun setPsiphonEntry(region: String, profileId: String?) = operation {
+        repo.change { it.withPsiphonEntry(region, profileId) }
     }
 
     override fun saveSettings(settings: WarpSettings) = operation {
@@ -287,9 +318,13 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
         repo.change { it.copy(presets = it.presets - name) }
     }
 
-    override fun importSubscription(input: String) =
+    override fun importSubscription(input: String) = addSource(input, false)
+
+    override fun addPresetSubscription(url: String) = addSource(url, true)
+
+    private fun addSource(input: String, preset: Boolean) =
         operation(R.string.warped_add_subscription_failed) {
-            val id = repo.add(input)
+            val id = repo.add(input, preset)
             ui.first { it.subscriptions == repo.data.value?.subscriptions }
             ui.update {
                 it.copy(lastImported = ImportedSource(id, (it.lastImported?.serial ?: 0L) + 1))
@@ -303,9 +338,18 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
         repo.change { it.removeSource(id) }
     }
 
-    override fun selectServer(subscriptionId: String, serverId: String) = operation {
-        repo.change { data ->
-            data.put(data.subscriptions.first { it.id == subscriptionId }.select(serverId))
+    override fun toggleFavorite(subscriptionId: String, serverId: String) {
+        viewModelScope.launch {
+            try {
+                repo.change { data ->
+                    val source = data.subscriptions.first { it.id == subscriptionId }
+                    data.put(source.toggleFavorite(serverId))
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                fail(R.string.warped_save_failed)
+            }
         }
     }
 

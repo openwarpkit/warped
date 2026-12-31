@@ -3,7 +3,6 @@ package org.openwarpkit.warped.vpn
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +72,13 @@ internal class EntryChain(
     private var started = false
     private var stopped = false
     private var temporary: String? = null
+    private val psiphon = PsiphonEntry()
+
+    suspend fun psiphonProxy(profile: WarpProfile, directory: File): String? =
+        if (profile.handshake == Handshake.PSIPHON && temporary != null)
+            psiphon.start(profile.region, checkNotNull(handshakePort), directory, libraries)
+        else null
+
     var permanentPort: Int? = null
         private set
 
@@ -132,6 +138,7 @@ internal class EntryChain(
         active[id] = entry
         val directory = File(File(base, id), "entry-$slot")
         check(directory.isDirectory || directory.mkdirs())
+        val localPsiphon = PsiphonEntry()
         val helperUrl =
             when (node.profile.handshake) {
                 Handshake.SUBSCRIPTION ->
@@ -146,8 +153,18 @@ internal class EntryChain(
             currentCoroutineContext().ensureActive()
             entry.port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
             check(entry.port != parent && entry.port != through)
-            connect(entry, directory, parent, helperUrl)
+            val proxy =
+                if (node.profile.handshake == Handshake.PSIPHON && node.temporaryId != null)
+                    localPsiphon.start(
+                        node.profile.region,
+                        checkNotNull(through),
+                        directory,
+                        libraries,
+                    )
+                else helperUrl
+            connect(entry, directory, parent, proxy)
         } finally {
+            localPsiphon.stop()
             if (helperUrl != null) withContext(NonCancellable) { helper.stop() }
         }
         currentCoroutineContext().ensureActive()
@@ -163,7 +180,10 @@ internal class EntryChain(
     ) {
         val profile = entry.profile
         val assisted = profile.handshake != Handshake.DIRECT
-        val udp = helperUrl != null && helper.udpHandoff
+        val udp =
+            helperUrl != null &&
+                helper.udpHandoff &&
+                (profile.handshake != Handshake.PSIPHON || upstreamPort != null)
         fun open(target: WarpProfile): Long {
             val launch =
                 target.plan(
@@ -175,9 +195,10 @@ internal class EntryChain(
                 )
             return entry.engine.start(launch.arguments, launch.manual, udp)
         }
-        var retry = if (udp) profile.alternateHandshakeGateway() else null
+        val primary = profile.initialHandshakeGateway(udp)
+        var retry = if (udp) primary.alternateHandshakeGateway() else null
         val progress = HandoffProgress(upstreamPort != null)
-        entry.handle = open(profile)
+        entry.handle = open(primary)
         val start = clock.markNow()
         while (true) {
             currentCoroutineContext().ensureActive()
@@ -191,15 +212,7 @@ internal class EntryChain(
                 return
             }
             if (elapsed >= profile.startupTimeout) throw EntryException(EntryError.TIMEOUT)
-            if (
-                retry != null &&
-                    ((transition == Transition.WAIT &&
-                        !progress.switching &&
-                        elapsed >= 20.seconds) ||
-                        (transition == Transition.FAIL &&
-                            snapshot.error in
-                                setOf("CORE_HANDOFF", "CORE_NO_ENDPOINT", "CORE_MASQUE")))
-            ) {
+            if (retry != null && progress.retryGateway(snapshot, elapsed)) {
                 entry.closeSession()
                 currentCoroutineContext().ensureActive()
                 entry.handle = open(retry)
@@ -225,6 +238,7 @@ internal class EntryChain(
     }
 
     suspend fun releaseHandshake() {
+        psiphon.stop()
         val id = temporary ?: return
         withContext(NonCancellable + Dispatchers.IO) {
             temporary = null
@@ -254,6 +268,7 @@ internal class EntryChain(
     suspend fun stop() {
         if (stopped) return
         stopped = true
+        psiphon.stop()
         temporary = null
         permanentPort = null
         handshakePort = null

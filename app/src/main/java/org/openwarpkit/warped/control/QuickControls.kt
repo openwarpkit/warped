@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.openwarpkit.warped.MainActivity
 import org.openwarpkit.warped.R
@@ -180,8 +182,28 @@ class WarpTile : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var click: Job? = null
 
+    private var listening: Job? = null
+
+    override fun onTileAdded() {
+        super.onTileAdded()
+        refresh(this)
+    }
+
     override fun onStartListening() {
         super.onStartListening()
+        listening?.cancel()
+        listening = scope.launch {
+            warped.status.map { it.phase }.distinctUntilChanged().collect { render() }
+        }
+    }
+
+    override fun onStopListening() {
+        listening?.cancel()
+        listening = null
+        super.onStopListening()
+    }
+
+    private fun render() {
         qsTile?.apply {
             state = if (active && hasVpnConsent()) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             updateTile()
@@ -217,7 +239,9 @@ class WarpTile : TileService() {
 
     companion object {
         fun refresh(context: Context) {
-            requestListeningState(context, ComponentName(context, WarpTile::class.java))
+            try {
+                requestListeningState(context, ComponentName(context, WarpTile::class.java))
+            } catch (_: SecurityException) {}
         }
     }
 }

@@ -10,10 +10,13 @@ import org.openwarpkit.warped.model.IpMode
 import org.openwarpkit.warped.model.ManualSettings
 import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.ProfileError
+import org.openwarpkit.warped.model.ProfileGenerator
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpedState
+import org.openwarpkit.warped.model.automaticHandoff
 import org.openwarpkit.warped.model.normalized
+import org.openwarpkit.warped.model.preferredEndpoint
 import org.openwarpkit.warped.model.validationError
 import org.openwarpkit.warped.subscription.Subscription
 import org.openwarpkit.warped.subscription.SubscriptionServer
@@ -40,6 +43,7 @@ private class OuterOptions(
     val ip: IpMode,
     val noise: Noise,
     val endpoint: String = "",
+    val generatedEndpoint: Boolean = false,
     val handshake: Handshake = Handshake.DIRECT,
     val carrier: Carrier = Carrier.DIRECT,
     val region: String = "",
@@ -51,11 +55,30 @@ private class OuterOptions(
 internal class ProfileDraft(
     original: WarpProfile?,
     val dnsOnly: Boolean,
-    firstProfile: Boolean = false,
     initialProtocol: Protocol = Protocol.MASQUE_H3,
+    existing: List<WarpProfile> = emptyList(),
+    private val manualAvailable: Boolean = true,
 ) {
     private val initial =
-        original ?: WarpProfile(name = if (firstProfile) "WARP" else "", protocol = initialProtocol)
+        when {
+            original == null ->
+                ProfileGenerator.create(
+                    ProfileGenerator.name(existing),
+                    initialProtocol,
+                    manualAvailable,
+                )
+            !dnsOnly &&
+                manualAvailable &&
+                original.protocol.allowsManual &&
+                original.noise !in setOf(Noise.MANUAL, Noise.OFF) ->
+                original.copy(
+                    noise = Noise.MANUAL,
+                    manual =
+                        if (original.manual == ManualSettings()) ProfileGenerator.manual()
+                        else original.manual,
+                )
+            else -> original
+        }
     val isNew = original == null
     val dnsEditor = DnsEditor(initial.dns)
     val proxy = TextFieldState(initial.proxyUrl)
@@ -95,6 +118,54 @@ internal class ProfileDraft(
     val pending: Boolean
         get() = saving != null || deleting
 
+    fun setEndpoint(address: String, generated: Boolean) {
+        val family = if (address.trim().startsWith("[")) IpMode.IPV6 else IpMode.IPV4
+        directIp = family
+        profile =
+            profile.copy(
+                endpoint = address,
+                generatedEndpoint = generated,
+                ip = if (profile.handshake == Handshake.DIRECT) family else IpMode.IPV4,
+            )
+    }
+
+    fun changeEndpoint(inner: Boolean = false, explicit: Boolean = true) {
+        val p = profile
+        if (inner) {
+            profile =
+                p.copy(
+                    innerEndpoint =
+                        ProfileGenerator.endpoint(
+                            checkNotNull(p.protocol.inner),
+                            p.innerEndpoint,
+                            p.endpoint,
+                        ),
+                )
+        } else {
+            setEndpoint(
+                if (!explicit && p.automaticHandoff) p.preferredEndpoint
+                else
+                    ProfileGenerator.endpoint(
+                        p.protocol.outer,
+                        p.preferredEndpoint,
+                        p.innerEndpoint,
+                    ),
+                !explicit,
+            )
+        }
+    }
+
+    fun populateEndpoints() {
+        if (profile.endpoint.isBlank() && (isNew || initial.endpoint.isNotBlank()))
+            changeEndpoint(explicit = false)
+        if (
+            profile.protocol.multihop &&
+                profile.innerEndpoint.isBlank() &&
+                (isNew || initial.innerEndpoint.isNotBlank())
+        )
+            changeEndpoint(inner = true)
+    }
+
     fun selectProtocol(protocol: Protocol) {
         val previous = profile.protocol
         if (protocol == previous) return
@@ -104,6 +175,7 @@ internal class ProfileDraft(
                 ip = directIp,
                 noise = profile.noise,
                 endpoint = profile.endpoint,
+                generatedEndpoint = profile.generatedEndpoint,
                 handshake = profile.handshake,
                 carrier = profile.carrier,
                 region = profile.region,
@@ -114,11 +186,21 @@ internal class ProfileDraft(
         previous.inner?.let { innerEndpoints[it] = profile.innerEndpoint }
         if (previous == Protocol.GOOL) goolNat64 = profile.nat64
         val keepTls = previous.masque && protocol.masque
+        val enteringWireGuard = protocol.allowsManual && protocol.outer !in outerOptions
+        if (enteringWireGuard && manualAvailable && manualSettings() == ManualSettings())
+            resetNoise()
         val next =
             outerOptions[protocol.outer]
                 ?: OuterOptions(
-                    ip = directIp,
-                    noise = profile.noise.takeUnless { it == Noise.MANUAL } ?: Noise.OFF,
+                    ip = IpMode.IPV4,
+                    endpoint = if (isNew) ProfileGenerator.endpoint(protocol.outer) else "",
+                    generatedEndpoint = isNew,
+                    noise =
+                        when {
+                            enteringWireGuard && manualAvailable -> Noise.MANUAL
+                            enteringWireGuard || profile.noise == Noise.MANUAL -> Noise.OFF
+                            else -> profile.noise
+                        },
                     sni = if (keepTls) profile.sni else "",
                     verifyCertificate = keepTls && profile.verifyCertificate,
                     ech = keepTls && profile.ech,
@@ -129,6 +211,7 @@ internal class ProfileDraft(
                 protocol = protocol,
                 ip = if (next.handshake == Handshake.DIRECT) next.ip else IpMode.IPV4,
                 endpoint = next.endpoint,
+                generatedEndpoint = next.generatedEndpoint,
                 innerEndpoint = protocol.inner?.let { innerEndpoints[it] }.orEmpty(),
                 noise = next.noise,
                 handshake = next.handshake,
@@ -160,6 +243,8 @@ internal class ProfileDraft(
             )
         return true
     }
+
+    fun resetNoise() = usePreset(null, ProfileGenerator.manual())
 
     fun usePreset(name: String?, manual: ManualSettings) {
         preset = name

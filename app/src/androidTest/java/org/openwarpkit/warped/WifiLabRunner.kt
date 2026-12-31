@@ -12,6 +12,7 @@ import java.io.File
 import java.util.UUID
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
+import org.openwarpkit.warped.storage.NoticeDismissals
 
 internal object WifiOnlyEmulator {
     private fun shell(command: String): String {
@@ -52,12 +53,20 @@ class WifiLabApplication : WarpedApplication() {
     override fun getCacheDir(): File = storage
 
     override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences =
-        super.getSharedPreferences(if (name == "vpn.start") namespace else name, mode)
+        super.getSharedPreferences(
+            when (name) {
+                "vpn.start" -> namespace
+                NoticeDismissals.FILE -> "$namespace-info"
+                else -> name
+            },
+            mode,
+        )
 
     fun releaseStorage() {
         check(storage.canonicalFile.parentFile == super.noBackupFilesDir.canonicalFile)
         check(storage.name == namespace)
         try {
+            check(deleteSharedPreferences("$namespace-info"))
             check(deleteSharedPreferences(namespace))
         } finally {
             check(storage.deleteRecursively())

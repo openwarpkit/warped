@@ -46,7 +46,9 @@ data class WarpData(
     }
 
     fun usesEntry(id: String): Boolean =
-        profiles.any { it.entryProfileId == id } || subscriptions.any { it.entryProfileId == id }
+        profiles.any { it.entryProfileId == id } ||
+            subscriptions.any { it.entryProfileId == id } ||
+            settings.psiphonEntries.containsValue(id)
 
     private fun validateChanges(next: WarpData) {
         for (profile in profiles) {
@@ -62,15 +64,49 @@ data class WarpData(
         return put(source).also { validateChanges(it) }
     }
 
-    fun removeProfile(id: String): WarpData {
-        require(!usesEntry(id))
-        val remaining = profiles.filterNot { it.id == id }
+    fun withPsiphonEntry(region: String, profileId: String?): WarpData {
+        val entries = settings.psiphonEntries - region
+        if (profileId != null) require(profiles.any { it.id == profileId })
+        val changed =
+            copy(
+                settings =
+                    settings.copy(
+                        psiphonEntries =
+                            if (profileId == null) entries else entries + (region to profileId),
+                    ),
+            )
+        validateChanges(changed)
+        return changed
+    }
+
+    fun groupProfiles(ids: Set<String>, group: String): WarpData {
+        val value = group.trim()
+        require(value.length <= 128 && value.none(Char::isISOControl))
+        return copy(profiles = profiles.map { if (it.id in ids) it.copy(group = value) else it })
+    }
+
+    fun moveProfile(id: String, targetId: String): WarpData {
+        val from = profiles.indexOfFirst { it.id == id }
+        val to = profiles.indexOfFirst { it.id == targetId }
+        require(from >= 0 && to >= 0 && profiles[from].group == profiles[to].group)
+        return copy(profiles = profiles.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
+    fun removeProfile(id: String): WarpData = removeProfiles(setOf(id))
+
+    fun removeProfiles(ids: Set<String>): WarpData {
+        require(
+            ids.isNotEmpty() &&
+                profiles.count { it.id in ids } == ids.size &&
+                ids.none(::usesEntry),
+        )
+        val remaining = profiles.filterNot { it.id in ids }
         return copy(
             profiles = remaining,
             settings =
                 settings.copy(
                     defaultId =
-                        if (settings.defaultId == id) remaining.firstOrNull()?.id
+                        if (settings.defaultId in ids) remaining.firstOrNull()?.id
                         else settings.defaultId,
                     autoConnect = remaining.isNotEmpty() && settings.autoConnect,
                     onBoot = remaining.isNotEmpty() && settings.onBoot,

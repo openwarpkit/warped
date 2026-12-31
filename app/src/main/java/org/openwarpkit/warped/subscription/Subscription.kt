@@ -21,9 +21,16 @@ data class Subscription(
     val updatedAt: Long,
     val id: String = UUID.randomUUID().toString(),
     val entryProfileId: String? = null,
+    val favorites: Set<String> = emptySet(),
+    val preset: Boolean = false,
 ) {
     val selected: SubscriptionServer?
         get() = servers.firstOrNull { it.id == selectedId }
+
+    fun toggleFavorite(id: String): Subscription {
+        require(servers.any { it.id == id })
+        return copy(favorites = if (id in favorites) favorites - id else favorites + id)
+    }
 
     fun select(id: String): Subscription {
         if (servers.none { it.id == id })

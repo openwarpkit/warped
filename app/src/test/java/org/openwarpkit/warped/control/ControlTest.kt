@@ -38,7 +38,7 @@ class ControlTest {
     private val data = WarpData(profiles = state.profiles)
 
     @Test
-    fun statusAlwaysPublishesButOnlyVisibleTransitionsRefreshQuickControls() {
+    fun everyPhaseTransitionRefreshesTileAndWidgetWithoutUpdatingOnTraffic() {
         val status = MutableStateFlow(VpnStatus())
         val tile = mutableListOf<Phase>()
         val widget = mutableListOf<Phase>()
@@ -61,7 +61,7 @@ class ControlTest {
         report(VpnStatus())
         report(VpnStatus(second.id, Phase.STARTING))
         report(VpnStatus())
-        assertEquals(listOf(Phase.STARTING, Phase.FAILED, Phase.STARTING, Phase.IDLE), tile)
+        assertEquals(widget, tile)
         assertEquals(
             listOf(
                 Phase.STARTING,

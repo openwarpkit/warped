@@ -1,0 +1,51 @@
+diff --git a/aether/src/handoff.rs b/aether/src/handoff.rs
+--- a/aether/src/handoff.rs
++++ b/aether/src/handoff.rs
+@@ -25,5 +25,7 @@
+ const OUTER_STARTUP_TIMEOUT: Duration = Duration::from_secs(12);
+ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+ const MIGRATE_TIMEOUT: Duration = Duration::from_secs(10);
++const UDP_HANDOFF_TIMEOUT: Duration = Duration::from_secs(24);
++const DIRECT_DATA_WAIT: Duration = Duration::from_secs(3);
+ const MIGRATE_TRY: Duration = Duration::from_millis(1600);
+ const SETTLE_TIME: Duration = Duration::from_millis(1200);
+@@ -1205,5 +1207,11 @@
+     let mut rbuf = vec![0u8; 65535];
+     let mut h2_open = true;
+-    let mig_deadline = Instant::now() + MIGRATE_TIMEOUT;
++    let udp_handoff = crate::warped::udp_handoff();
++    let transfer_budget = if udp_handoff {
++        UDP_HANDOFF_TIMEOUT
++    } else {
++        MIGRATE_TIMEOUT
++    };
++    let mig_deadline = Instant::now() + transfer_budget;
+
+     let (direct_sock, direct_detour, active_local, mut kept) = loop {
+@@ -1240,9 +1248,7 @@
+         let mut probe_attempt: u32 = 0;
+         let mut transient_recv_errors = 0u32;
+-        let try_deadline = Instant::now() + MIGRATE_TRY;
+-
+-        while Instant::now() < mig_deadline
+-            && (direct_rx_accepted > 0 || Instant::now() < try_deadline)
+-        {
++        let mut try_deadline = (Instant::now() + MIGRATE_TRY).min(mig_deadline);
++
++        while Instant::now() < try_deadline {
+             if last_probe.elapsed() >= Duration::from_millis(450) {
+                 probe_attempt = probe_attempt.wrapping_add(1);
+@@ -1273,5 +1279,12 @@
+                             let from = crate::upstream::real_source(active_local, observed);
+                             if conn.recv(&mut rbuf[..n], quiche::RecvInfo { from, to: logical_local }).is_ok() {
+-                                direct_rx_accepted += 1;
++                                if direct_rx_accepted == 0 {
++                                    try_deadline = if udp_handoff {
++                                        (Instant::now() + DIRECT_DATA_WAIT).min(mig_deadline)
++                                    } else {
++                                        mig_deadline
++                                    };
++                                }
++                                direct_rx_accepted += 1;
+                                 received_from_direct = true;
+                             }

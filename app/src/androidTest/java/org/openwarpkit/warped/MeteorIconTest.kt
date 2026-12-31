@@ -14,7 +14,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.openwarpkit.warped.ui.Meteor
-import org.openwarpkit.warped.ui.MeteorInk
 
 @RunWith(AndroidJUnit4::class)
 class MeteorIconTest {
@@ -25,11 +24,12 @@ class MeteorIconTest {
         val launcher =
             context.packageManager.getApplicationIcon(context.packageName) as AdaptiveIconDrawable
         assertEquals(Meteor.toArgb(), context.getColor(R.color.warped_meteor))
-        assertEquals(MeteorInk.toArgb(), context.getColor(R.color.warped_icon_background))
+        val background = Color.rgb(16, 19, 24)
+        assertEquals(background, context.getColor(R.color.warped_icon_background))
         val foreground = launcher.foreground.pixels()
         assertTrue(foreground.any { it == Meteor.toArgb() })
         assertTrue(foreground.any { it == Color.WHITE })
-        assertTrue(launcher.background.pixels().all { it == MeteorInk.toArgb() })
+        assertTrue(launcher.background.pixels().all { it == background })
         if (Build.VERSION.SDK_INT >= 33) {
             val mask = checkNotNull(launcher.monochrome).mutate()
             val testColor = Color.rgb(70, 119, 94)

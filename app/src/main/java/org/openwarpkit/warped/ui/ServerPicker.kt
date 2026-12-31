@@ -9,7 +9,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -279,24 +281,58 @@ internal suspend fun testServers(
     }
 }
 
+internal fun List<SubscriptionServer>.ranked(favorites: Set<String>, delays: Map<String, Int?>) =
+    sortedWith(
+        compareBy<SubscriptionServer>(
+            { it.id !in favorites },
+            { delays[it.id] ?: if (it.id in delays) Int.MAX_VALUE else Int.MAX_VALUE - 1 },
+        ),
+    )
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FavoriteButton(selected: Boolean, enabled: Boolean, toggle: () -> Unit) {
+    val label =
+        stringResource(if (selected) R.string.warped_unfavorite else R.string.warped_favorite)
+    TooltipBox(
+        positionProvider =
+            TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = toggle, enabled = enabled) {
+            Icon(
+                if (selected) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                contentDescription = label,
+                tint =
+                    if (selected) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
 @Composable
 internal fun ServerPicker(
     source: Subscription,
     selectedId: String?,
     state: WarpedState,
     results: ServerResults,
+    choosing: Boolean,
+    onFavorite: (String) -> Unit,
     onSelect: (SubscriptionServer) -> Unit,
 ) {
     val app = LocalContext.current.warped
     val plan =
-        remember(source, state.profiles, state.subscriptions) {
-            WarpData(state.profiles, state.subscriptions).subscriptionEntryPlan(source)
+        remember(source, state.profiles, state.subscriptions, state.settings.psiphonEntries) {
+            WarpData(state.profiles, state.subscriptions, state.settings)
+                .subscriptionEntryPlan(source)
         }
     val request = remember(app, source, plan) { ServerCheck(app, source, plan) }
     val delays = remember(source.id, request.version) { results.forSource(source, request.version) }
     var search by rememberSaveable(source.id) { mutableStateOf("") }
     val query = search.trim()
-    val visible =
+    val filtered =
         remember(query, source.servers) {
             if (query.isEmpty()) source.servers
             else
@@ -305,6 +341,7 @@ internal fun ServerPicker(
                         it.protocol.contains(query, ignoreCase = true)
                 }
         }
+    val visible = filtered.ranked(source.favorites, delays)
     val blocked = state.phase == Phase.STARTING || state.phase == Phase.RECONNECTING || state.busy
     val running = results.pending.isNotEmpty()
     LaunchedEffect(source.id, request.version, blocked) { results.onSource(request, blocked) }
@@ -342,12 +379,13 @@ internal fun ServerPicker(
             }
             key(source.id, query) {
                 val initial = remember {
-                    if (query.isBlank())
+                    if (query.isBlank() && source.favorites.isEmpty())
                         (visible.indexOfFirst { it.id == selectedId } - 2).coerceAtLeast(0)
                     else 0
                 }
+                val scroll = rememberLazyListState(initialFirstVisibleItemIndex = initial)
                 LazyColumn(
-                    state = rememberLazyListState(initialFirstVisibleItemIndex = initial),
+                    state = scroll,
                     modifier =
                         Modifier.fillMaxWidth()
                             .weight(1f)
@@ -356,7 +394,7 @@ internal fun ServerPicker(
                             .testTag("server-list"),
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
-                    items(visible, key = { it.id }) { node ->
+                    items(visible) { node ->
                         val latency = delays[node.id]
                         val checking = node.id in results.pending
                         val status =
@@ -386,11 +424,15 @@ internal fun ServerPicker(
                         ) {
                             Row(
                                 Modifier.weight(1f)
-                                    .selectable(
-                                        selected,
-                                        enabled = !state.busy,
-                                        role = Role.RadioButton,
-                                        onClick = { onSelect(node) },
+                                    .then(
+                                        if (!choosing) Modifier
+                                        else
+                                            Modifier.selectable(
+                                                selected,
+                                                enabled = !state.busy,
+                                                role = Role.RadioButton,
+                                                onClick = { onSelect(node) },
+                                            ),
                                     )
                                     .heightIn(min = 68.dp)
                                     .padding(
@@ -402,7 +444,7 @@ internal fun ServerPicker(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
-                                RadioButton(selected = selected, onClick = null)
+                                if (choosing) RadioButton(selected = selected, onClick = null)
                                 Column(
                                     Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -435,6 +477,11 @@ internal fun ServerPicker(
                                         style = MaterialTheme.typography.labelLarge,
                                         color = statusColor,
                                     )
+                                }
+                            }
+                            key(node.id) {
+                                FavoriteButton(node.id in source.favorites, !state.busy) {
+                                    onFavorite(node.id)
                                 }
                             }
                             IconButton(

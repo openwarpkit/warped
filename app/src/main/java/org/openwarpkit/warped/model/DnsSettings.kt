@@ -56,7 +56,12 @@ internal fun String.validDns(): Boolean {
 
 fun WarpProfile.dnsAddresses(): List<String> =
     when {
+        dns.isBlank() && trafficIp == IpMode.IPV6 ->
+            listOf("2606:4700:4700::1111", "2606:4700:4700::1001")
         dns.isBlank() -> listOf("1.1.1.1", "1.0.0.1")
         dohUrl() != null -> listOf(DOH_VIRTUAL_DNS)
-        else -> dns.split(',').map(String::trim)
+        else ->
+            dns.split(',').map(String::trim).filter {
+                trafficIp == IpMode.DUAL || (trafficIp == IpMode.IPV6) == (':' in it)
+            }
     }

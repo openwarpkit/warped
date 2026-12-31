@@ -6,13 +6,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from build import BUILD, HERE, REVISION, TARGETS
+from build import BUILD, HERE, PATCH_SHA256, REVISION, TARGETS
 
 
 def verified(abi):
     try:
         receipt = json.loads((BUILD / "receipts" / f"{abi}.json").read_text(encoding="utf-8"))
         if receipt["abi"] != abi or receipt["revision"] != REVISION or receipt["tor"] is not True:
+            return False
+        if receipt.get("patch") != PATCH_SHA256:
             return False
         binary = BUILD / "jniLibs" / abi / "libwarped_core.so"
         with binary.open("rb") as data:

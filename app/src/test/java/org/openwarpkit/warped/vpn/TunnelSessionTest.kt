@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +32,7 @@ import org.openwarpkit.warped.engine.EngineSession
 import org.openwarpkit.warped.engine.EngineSnapshot
 import org.openwarpkit.warped.engine.EngineState
 import org.openwarpkit.warped.model.Carrier
+import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.Phase
@@ -59,6 +61,7 @@ class TunnelSessionTest {
         selected: WarpProfile = profile,
         source: SubscriptionServer? = server,
         transport: Transport = Transport.WIFI,
+        lookup: (suspend (Int) -> ExitLocation)? = null,
     ) : TunnelForwarder, HandshakeHelper {
         val states = ArrayDeque<EngineSnapshot>()
         val log = ConnectionLog()
@@ -119,10 +122,12 @@ class TunnelSessionTest {
                 temp.root.absolutePath,
                 engine,
                 this,
+                lookup = lookup,
                 clock = clock,
                 log = log,
                 pause = { millis ->
                     currentCoroutineContext().ensureActive()
+                    if (lookup != null) yield()
                     if (done.isCompleted) awaitCancellation()
                     if (millis >= 1_000) {
                         check(actions.last() == "block")
@@ -179,7 +184,7 @@ class TunnelSessionTest {
         override fun counters(): Pair<Long, Long> {
             check(forwarding && !helperRunning)
             onCounters(++samples)
-            return 7L to 9L
+            return 7L * samples to 9L * samples
         }
 
         override fun stopForwarding() {
@@ -658,6 +663,85 @@ class TunnelSessionTest {
     }
 
     @Test
+    fun metadataFailureDoesNotInterruptForwardingOrRestartHandshake() = runBlocking {
+        for (failure in
+            listOf<suspend (Int) -> ExitLocation>(
+                { ExitLocation.Unavailable },
+                { throw java.io.IOException("offline") },
+                { throw CancellationException("lookup stopped") },
+            )) {
+            val lab = Lab(lookup = failure)
+            lab.states.addAll(List(6) { handedOff })
+            lab.untilConnected(5)
+            val statuses = lab.statuses.filter { it.phase == Phase.CONNECTED }
+            assertEquals(5, statuses.size)
+            assertEquals(ExitLocation.Unavailable, statuses.last().exit)
+            assertEquals(1, lab.log.events.value.count { it.code == ConnectionCode.IP_FAILED })
+            assertTrue(
+                statuses.zipWithNext().all { (a, b) ->
+                    b.uploaded > a.uploaded && b.downloaded > a.downloaded
+                },
+            )
+            assertEquals(3L, statuses.last().connectedSeconds)
+            assertEquals(1, lab.requests.size)
+            assertTrue(lab.backoffs.isEmpty())
+        }
+    }
+
+    @Test
+    fun generatedGatewayCanRetryButManualAddressIsPinned() = runBlocking {
+        val generated = profile.copy(endpoint = "162.159.198.1:4500", generatedEndpoint = true)
+        val lab = Lab(generated)
+        lab.udpHandoff = true
+        lab.states.add(EngineSnapshot(EngineState.FAILED, error = "CORE_HANDOFF"))
+        lab.states.add(handedOff)
+        lab.untilConnected()
+        assertEquals(2, lab.requests.map { it.option("--peer") }.distinct().size)
+        assertEquals(1, lab.helperStarts)
+        assertNull(generated.copy(generatedEndpoint = false).alternateHandshakeGateway())
+    }
+
+    @Test
+    fun automaticMasqueUsesThePreferredPeerWithoutChangingExplicitPeers() = runBlocking {
+        val generated = profile.copy(endpoint = "162.159.199.80:8443", generatedEndpoint = true)
+        val lab = Lab(generated)
+        lab.udpHandoff = true
+        lab.states.add(handedOff)
+        lab.untilConnected()
+        assertEquals("162.159.198.1:4500", lab.requests.single().option("--peer"))
+        val pinned = generated.copy(generatedEndpoint = false)
+        assertEquals(pinned, pinned.initialHandshakeGateway(true))
+        assertNull(pinned.alternateHandshakeGateway())
+        assertEquals(generated, generated.initialHandshakeGateway(false))
+        val direct = generated.copy(handshake = Handshake.DIRECT)
+        assertEquals(direct, direct.initialHandshakeGateway(true))
+    }
+
+    @Test
+    fun reportedFailureSwitchesImmediatelyAndRecoveryKeepsTheWorkingPeer() = runBlocking {
+        for (code in listOf("HANDOFF_FAILED", "CORE_MASQUE", "GATEWAY_TIMEOUT", "NO_ENDPOINT")) {
+            val lab = Lab()
+            lab.udpHandoff = true
+            lab.states.addAll(
+                listOf(
+                    EngineSnapshot(EngineState.STARTING, event = code),
+                    handedOff,
+                    EngineSnapshot(EngineState.RECONNECTING),
+                    handedOff,
+                ),
+            )
+            lab.untilConnected(2)
+            val peers = lab.requests.map { it.option("--peer") }
+            assertEquals(3, peers.size)
+            assertNotEquals(peers[0], peers[1])
+            assertEquals(peers[1], peers[2])
+            assertEquals(1, lab.log.events.value.count { it.code == ConnectionCode.RETRY_GATEWAY })
+            assertEquals(2, lab.helperStarts)
+            assertEquals(listOf(1000L), lab.backoffs)
+        }
+    }
+
+    @Test
     fun autoGatewayCanRetryOnceWithTheSameAuthenticatedHelper() = runBlocking {
         val lab = Lab()
         lab.udpHandoff = true
@@ -666,9 +750,9 @@ class TunnelSessionTest {
         lab.untilConnected(1)
         assertEquals(2, lab.requests.size)
         assertTrue(lab.requests.all { it.udpHandoff })
-        assertNull(lab.requests.first().option("--peer"))
+        assertEquals("162.159.198.1:4500", lab.requests.first().option("--peer"))
         assertEquals(
-            profile.alternateHandshakeGateway()?.endpoint,
+            profile.initialHandshakeGateway(true).alternateHandshakeGateway()?.endpoint,
             lab.requests.last().option("--peer"),
         )
         assertEquals(1, lab.requests.map { it.option("--handshake-via") }.distinct().size)

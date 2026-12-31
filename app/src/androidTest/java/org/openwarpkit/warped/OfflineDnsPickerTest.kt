@@ -65,7 +65,17 @@ class OfflineDnsPickerTest {
 
         override fun deleteSubscription(id: String) = unexpected()
 
-        override fun selectServer(subscriptionId: String, serverId: String) = unexpected()
+        override fun toggleFavorite(subscriptionId: String, serverId: String) = unexpected()
+
+        override fun addPresetSubscription(url: String) = unexpected()
+
+        override fun setPsiphonEntry(region: String, profileId: String?) = unexpected()
+
+        override fun deleteProfiles(ids: Set<String>) = unexpected()
+
+        override fun groupProfiles(ids: Set<String>, group: String) = unexpected()
+
+        override fun moveProfile(id: String, targetId: String) = unexpected()
 
         override fun setSubscriptionEntry(subscriptionId: String, profileId: String?) = unexpected()
 

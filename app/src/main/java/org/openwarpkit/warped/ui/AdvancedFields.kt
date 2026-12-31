@@ -28,7 +28,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import org.openwarpkit.warped.R
-import org.openwarpkit.warped.model.ManualSettings
 import org.openwarpkit.warped.model.ProfileError
 import org.openwarpkit.warped.model.WarpedActions
 import org.openwarpkit.warped.model.WarpedState
@@ -102,7 +101,7 @@ internal fun PresetControls(draft: ProfileDraft, state: WarpedState, actions: Wa
         ) {
             Text(stringResource(R.string.warped_save_preset))
         }
-        TextButton(onClick = { draft.usePreset(null, ManualSettings()) }) {
+        TextButton(onClick = { draft.resetNoise() }) {
             Text(stringResource(R.string.warped_reset))
         }
         if (active != null) {

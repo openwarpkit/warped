@@ -1,17 +1,31 @@
 package org.openwarpkit.warped.vpn
 
 import java.io.File
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.UnknownHostException
 import org.openwarpkit.warped.engine.ManualNoise
 import org.openwarpkit.warped.model.Carrier
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.IpMode
 import org.openwarpkit.warped.model.Noise
+import org.openwarpkit.warped.model.ProfileGenerator
 import org.openwarpkit.warped.model.Protocol
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.checkedProfile
 import org.openwarpkit.warped.model.dnsAddresses
 import org.openwarpkit.warped.model.dohUrl
 import org.openwarpkit.warped.model.validProxy
+
+private fun String.numericGateway(): String {
+    if (substringBeforeLast(':') != ProfileGenerator.WARP_HOST) return this
+    val port = substringAfterLast(':')
+    return InetAddress.getAllByName(ProfileGenerator.WARP_HOST)
+        .filterIsInstance<Inet4Address>()
+        .map { "${it.hostAddress}:$port" }
+        .firstOrNull { it.publicEndpoint() }
+        ?: throw UnknownHostException(ProfileGenerator.WARP_HOST)
+}
 
 internal class LaunchPlan(val arguments: List<String>, val manual: ManualNoise?)
 
@@ -23,12 +37,21 @@ internal fun WarpProfile.plan(
     reconnect: Boolean = false,
     upstreamPort: Int? = null,
 ): LaunchPlan =
-    with(checkedProfile()) {
+    with(
+        checkedProfile().let {
+            it.copy(
+                    endpoint = it.endpoint.numericGateway(),
+                    innerEndpoint = it.innerEndpoint.numericGateway(),
+                )
+                .checkedProfile()
+        },
+    ) {
         require(port in 1..65535 && directory.isAbsolute && File(libraries).isAbsolute)
         require(entryProfileId == null || upstreamPort != null)
         require(
             (helper != null) ==
                 (handshake == Handshake.SUBSCRIPTION ||
+                    handshake == Handshake.PSIPHON && helper != null ||
                     handshake == Handshake.PROXY && upstreamPort != null),
         )
         if (upstreamPort != null) require(upstreamPort in 1..65535 && upstreamPort != port)
@@ -65,7 +88,15 @@ internal fun WarpProfile.plan(
             val doh = dohUrl()
             if (doh == null) option("--dns", resolvers.joinToString(","))
             else option("--warped-doh", doh)
-            option("--route-block", "${TunBridge.pendingDns(resolvers)}/32")
+            val blocked = buildList {
+                add("${TunBridge.pendingDns(resolvers)}/32")
+                when (trafficIp) {
+                    IpMode.IPV4 -> add("::/0")
+                    IpMode.IPV6 -> add("0.0.0.0/0")
+                    IpMode.DUAL -> Unit
+                }
+            }
+            option("--route-block", blocked.joinToString(","))
             if (noise != Noise.MANUAL) option("--noize", noise.name.lowercase())
             add("--no-profile-retry")
             add(
@@ -113,7 +144,7 @@ internal fun WarpProfile.plan(
             }
             when (handshake) {
                 Handshake.DIRECT -> Unit
-                Handshake.PSIPHON -> option("--handshake-via", region)
+                Handshake.PSIPHON -> option("--handshake-via", helper ?: region)
                 Handshake.PROXY -> option("--handshake-via", helper ?: proxyUrl)
                 Handshake.SUBSCRIPTION -> option("--handshake-via", requireNotNull(helper))
             }

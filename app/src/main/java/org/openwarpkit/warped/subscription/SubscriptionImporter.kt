@@ -15,6 +15,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.openwarpkit.warped.BuildConfig
 
+internal val presetUrls =
+    listOf("https://raw.githubusercontent.com/roosterkid/openproxylist/main/V2RAY_RAW.txt")
+
 class SubscriptionImporter
 internal constructor(
     private val timeoutMillis: Long = 30_000,
@@ -34,19 +37,35 @@ internal constructor(
         } else null
     }
 
-    suspend fun importSource(input: String, previous: Subscription? = null): Subscription =
+    suspend fun importSource(
+        input: String,
+        previous: Subscription? = null,
+        preset: Boolean = previous?.preset == true,
+    ): Subscription =
         withContext(Dispatchers.Default) {
             checkSize(input)
             val url = sourceUrl(input)
-            val parsed = if (url == null) parseServers(input) else fetch(url)
+            if (preset) require(url?.toExternalForm() in presetUrls)
+            val parsed = if (url == null) parseServers(input) else fetch(url, preset)
             val servers = if (previous == null) parsed else restoreLegacyIds(parsed, previous)
             val selectedId =
                 if (previous == null) servers.singleOrNull()?.id
                 else previous.selectedId?.takeIf { selected -> servers.any { it.id == selected } }
             val current =
-                Subscription(url?.toExternalForm(), servers, selectedId, System.currentTimeMillis())
+                Subscription(
+                    url?.toExternalForm(),
+                    servers,
+                    selectedId,
+                    System.currentTimeMillis(),
+                    preset = preset,
+                )
             if (previous == null) current
-            else current.copy(id = previous.id, entryProfileId = previous.entryProfileId)
+            else
+                current.copy(
+                    id = previous.id,
+                    entryProfileId = previous.entryProfileId,
+                    favorites = previous.favorites.intersect(servers.map { it.id }.toSet()),
+                )
         }
 
     suspend fun refresh(previous: Subscription): Subscription {
@@ -54,7 +73,7 @@ internal constructor(
         return importSource(subscriptionUrl(url).toExternalForm(), previous)
     }
 
-    private suspend fun fetch(url: URL): List<SubscriptionServer> =
+    private suspend fun fetch(url: URL, preset: Boolean): List<SubscriptionServer> =
         withTimeoutOrNull(timeoutMillis) {
             val candidates = GitHubSubscription.candidates(url, mirrorRandom)
             for ((index, candidate) in candidates.withIndex()) {
@@ -65,7 +84,7 @@ internal constructor(
                         else
                             withTimeoutOrNull(6_000) { downloadChecked(candidate) }
                                 ?: throw SubscriptionException(SubscriptionError.DOWNLOAD_FAILED)
-                    return@withTimeoutOrNull parseServers(body)
+                    return@withTimeoutOrNull parseServers(body, preset)
                 } catch (e: SubscriptionException) {
                     if (e.reason == SubscriptionError.TOO_LARGE || index == candidates.lastIndex)
                         throw e
@@ -97,7 +116,10 @@ internal constructor(
             throw SubscriptionException(SubscriptionError.INVALID_SOURCE)
         }
 
-    private suspend fun parseServers(text: String): List<SubscriptionServer> {
+    private suspend fun parseServers(
+        text: String,
+        preset: Boolean = false,
+    ): List<SubscriptionServer> {
         checkSize(text)
         val raw = text.trimSource()
         val decoded =
@@ -114,6 +136,7 @@ internal constructor(
             currentCoroutineContext().ensureActive()
             val server = ShareLink.parse(line.trimSource()) ?: continue
             servers.putIfAbsent(server.id, server)
+            if (preset && servers.size == 200) break
             if (servers.size > MAX_SERVERS) throw SubscriptionException(SubscriptionError.TOO_LARGE)
         }
         if (servers.isEmpty()) throw SubscriptionException(SubscriptionError.NO_SERVERS)

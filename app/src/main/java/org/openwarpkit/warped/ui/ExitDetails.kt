@@ -5,11 +5,9 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,29 +46,33 @@ internal fun ExitDetails(exit: ExitLocation?) {
                 style = style,
                 color = colors.onSurfaceVariant,
             )
-        ExitLocation.Unavailable ->
-            Text(
-                stringResource(R.string.warped_ip_failed),
-                style = style,
-                color = colors.onSurfaceVariant,
-            )
+        ExitLocation.Unavailable -> Unit
         is ExitLocation.Known -> {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 exit.country?.let { code ->
+                    Text(
+                        stringResource(R.string.warped_country),
+                        style = style,
+                        color = colors.onSurfaceVariant,
+                    )
                     CountryFlag(code, Modifier.testTag("exit-flag"))
                 }
-                Text(
-                    exit.address,
-                    style = style,
-                    color = colors.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier =
-                        Modifier.testTag("exit-address").horizontalScroll(rememberScrollState()),
-                )
+                exit.colo?.let { colo ->
+                    Text(
+                        stringResource(R.string.warped_colo),
+                        style = style,
+                        color = colors.onSurfaceVariant,
+                    )
+                    Text(
+                        colo,
+                        style = style,
+                        color = colors.onSurface,
+                        modifier = Modifier.testTag("exit-colo"),
+                    )
+                }
             }
         }
     }

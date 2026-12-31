@@ -11,16 +11,17 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Handshake as HandshakeIcon
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
@@ -32,36 +33,71 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import org.openwarpkit.warped.R
 import org.openwarpkit.warped.engine.ManualNoise
 import org.openwarpkit.warped.model.Carrier
-import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.IpMode
+import org.openwarpkit.warped.model.ManualSettings
 import org.openwarpkit.warped.model.Noise
 import org.openwarpkit.warped.model.ProfileError
 import org.openwarpkit.warped.model.Protocol
-import org.openwarpkit.warped.model.Scan
 import org.openwarpkit.warped.model.WarpedActions
 import org.openwarpkit.warped.model.WarpedState
+import org.openwarpkit.warped.model.preferredEndpoint
 import org.openwarpkit.warped.model.validationError
 
 private const val HANDSHAKE_SECTION = 1
 private const val NOISE_SECTION = 2
 private const val NETWORK_SECTION = 3
 internal val httpProtocols = listOf(Protocol.MASQUE_H3, Protocol.MASQUE_H2)
+
+@Composable
+private fun rememberEditorScrollSpace(list: LazyListState): Dp {
+    var extra by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(list) {
+        var previous = list.layoutInfo
+        snapshotFlow { list.layoutInfo }
+            .collect { layout ->
+                val last = previous
+                previous = layout
+                if (
+                    layout.viewportEndOffset <= last.viewportEndOffset ||
+                        list.isScrollInProgress ||
+                        list.canScrollForward
+                )
+                    return@collect
+                val anchor = last.visibleItemsInfo.firstOrNull() ?: return@collect
+                if (anchor.index > HANDSHAKE_SECTION) return@collect
+                val current =
+                    layout.visibleItemsInfo.firstOrNull { it.index == anchor.index }
+                        ?: return@collect
+                val shift = current.offset - anchor.offset
+                if (shift > 0) {
+                    extra += shift
+                    withFrameNanos {}
+                    list.scrollToItem(anchor.index, -anchor.offset)
+                }
+            }
+    }
+    return 64.dp + with(LocalDensity.current) { extra.toDp() }
+}
 
 @Composable
 internal fun ColumnScope.ProfileEditor(
@@ -76,6 +112,7 @@ internal fun ColumnScope.ProfileEditor(
             initialFirstVisibleItemIndex =
                 if (!draft.dnsOnly && draft.profile.missingServer(state)) HANDSHAKE_SECTION else 0,
         )
+    val scrollSpace = if (draft.dnsOnly) 32.dp else rememberEditorScrollSpace(list)
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
@@ -102,6 +139,7 @@ internal fun ColumnScope.ProfileEditor(
     val save: () -> Unit = {
         confirmDiscard = false
         focus.clearFocus()
+        if (!draft.dnsOnly) draft.populateEndpoints()
         draft.attempted = true
         val problem = draft.error(state)
         if (problem != null) {
@@ -148,7 +186,7 @@ internal fun ColumnScope.ProfileEditor(
 
     LazyColumn(
         state = list,
-        contentPadding = PaddingValues(bottom = 32.dp),
+        contentPadding = PaddingValues(bottom = scrollSpace),
         modifier = Modifier.weight(1f).imePadding(),
     ) {
         if (draft.dnsOnly) {
@@ -322,8 +360,8 @@ private fun NetworkFields(draft: ProfileDraft, error: ProfileError?) {
                 draft.candidate().copy(endpoint = "").validationError() == ProfileError.ENDPOINT)
     Section(R.string.network)
     ChoiceRow(
-        title = R.string.warped_ip_mode,
-        value = profile.ip,
+        title = R.string.warped_traffic_ip,
+        value = profile.trafficIp,
         options = IpMode.entries,
         label = {
             when (it) {
@@ -333,37 +371,25 @@ private fun NetworkFields(draft: ProfileDraft, error: ProfileError?) {
             }
         },
         icon = Icons.Outlined.Language,
-        enabled = profile.handshake == Handshake.DIRECT,
     ) {
-        draft.profile = profile.copy(ip = it)
+        draft.profile = profile.copy(trafficIp = it)
     }
-    Text(
-        text =
-            stringResource(
-                if (profile.handshake == Handshake.DIRECT) R.string.warped_ip_mode_help
-                else R.string.warped_ip_mode_ipv4_only,
-            ),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
-    )
     FormField(
         label = if (profile.protocol.multihop) R.string.warped_outer_server else R.string.endpoint,
         modifier = Modifier.testTag("endpoint"),
-        value = profile.endpoint,
+        value = if (profile.generatedEndpoint) profile.preferredEndpoint else profile.endpoint,
         error = R.string.config_error.takeIf { outerError },
-        hint = stringResource(R.string.automatic),
-        helper = R.string.warped_ip_hint,
+        trailing = { RandomEndpointButton { draft.changeEndpoint() } },
         keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri),
     ) {
-        draft.profile = profile.copy(endpoint = it)
+        draft.setEndpoint(it, generated = false)
     }
     if (profile.protocol.multihop) {
         FormField(
             label = R.string.warped_inner_server,
             modifier = Modifier.testTag("inner_endpoint"),
             value = profile.innerEndpoint,
-            hint = stringResource(R.string.automatic),
+            trailing = { RandomEndpointButton { draft.changeEndpoint(inner = true) } },
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri),
             error =
                 when {
@@ -377,34 +403,16 @@ private fun NetworkFields(draft: ProfileDraft, error: ProfileError?) {
             draft.profile = profile.copy(innerEndpoint = it)
         }
     }
-    if (profile.endpoint.isBlank()) {
-        ChoiceRow(
-            title = R.string.warped_scan,
-            value = profile.scan,
-            options = Scan.entries,
-            label = { it.name.lowercase() },
-            icon = Icons.AutoMirrored.Outlined.ManageSearch,
-        ) {
-            draft.profile = profile.copy(scan = it)
-        }
-    }
     if (profile.protocol.masque) SniField(draft, error)
     DnsField(draft, error)
 }
 
 @Composable
 internal fun PsiphonRegion(draft: ProfileDraft, error: ProfileError?, optional: Boolean) {
-    FormField(
-        label = R.string.warped_region,
-        modifier = Modifier.testTag("region"),
-        value = draft.profile.region,
-        error = R.string.warped_invalid_region.takeIf { error == ProfileError.REGION },
-        hint = if (optional) stringResource(R.string.automatic) else null,
-        clearable = optional,
-        keyboard = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
-    ) {
-        draft.profile = draft.profile.copy(region = it.uppercase())
+    RegionChoice(draft.profile.region, optional, !draft.pending) {
+        draft.profile = draft.profile.copy(region = it)
     }
+    if (error == ProfileError.REGION) FormError(R.string.warped_invalid_region)
 }
 
 @Composable
@@ -416,16 +424,29 @@ private fun NoiseFields(
 ) {
     val profile = draft.profile
     val canEdit = state.manualAvailable && profile.protocol.allowsManual
-    ChoiceRow(
-        title = R.string.warped_obfuscation,
-        value = profile.noise,
-        options = Noise.entries.filter { it != Noise.MANUAL || canEdit },
-        icon = Icons.Outlined.Shield,
-        label = {
-            if (it == Noise.MANUAL) stringResource(R.string.warped_manual) else it.name.lowercase()
-        },
-    ) {
-        draft.profile = profile.copy(noise = it)
+    if (profile.protocol.allowsManual) {
+        ChoiceRow(
+            title = R.string.warped_obfuscation,
+            value = profile.noise != Noise.OFF,
+            options = listOf(false, true),
+            icon = Icons.Outlined.Shield,
+            enabled = canEdit,
+            label = { stringResource(if (it) R.string.warped_on else R.string.warped_off) },
+        ) { enabled ->
+            if (enabled && profile.noise == Noise.OFF && draft.manualSettings() == ManualSettings())
+                draft.resetNoise()
+            draft.profile = draft.profile.copy(noise = if (enabled) Noise.MANUAL else Noise.OFF)
+        }
+    } else {
+        ChoiceRow(
+            title = R.string.warped_obfuscation,
+            value = profile.noise,
+            options = Noise.entries.filterNot { it == Noise.MANUAL },
+            icon = Icons.Outlined.Shield,
+            label = { it.name.lowercase() },
+        ) {
+            draft.profile = profile.copy(noise = it)
+        }
     }
     if (!canEdit) {
         if (profile.protocol.allowsManual) {
@@ -489,6 +510,7 @@ private fun NoiseFields(
     fields.forEachIndexed { index, value ->
         FormField(
             label = labels[index],
+            trailing = if (index == 0) ({ I1Actions(draft) }) else null,
             value = value,
             keyboard = KeyboardOptions(keyboardType = KeyboardType.Ascii),
             error =
@@ -509,6 +531,13 @@ private fun NoiseFields(
     }
 }
 
+@Composable
+private fun RandomEndpointButton(change: () -> Unit) {
+    IconButton(onClick = change) {
+        Icon(Icons.Outlined.Refresh, stringResource(R.string.warped_change_endpoint))
+    }
+}
+
 private fun String.validNumber(max: Int) = toIntOrNull()?.let { it in 0..max } == true
 
 internal fun Modifier.formField() = fillMaxWidth().padding(horizontal = 20.dp, vertical = 5.dp)
@@ -522,6 +551,7 @@ internal fun FormField(
     @StringRes helper: Int? = null,
     hint: String? = null,
     clearable: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
     keyboard: KeyboardOptions = KeyboardOptions.Default,
     onChange: (String) -> Unit,
 ) {
@@ -536,13 +566,14 @@ internal fun FormField(
         supportingText = (error ?: helper)?.let { { Text(stringResource(it)) } },
         placeholder = hint?.let { { Text(it) } },
         trailingIcon =
-            if (clearable && value.isNotEmpty()) {
-                {
-                    IconButton(onClick = { onChange("") }) {
-                        Icon(Icons.Outlined.Clear, stringResource(R.string.clear))
+            trailing
+                ?: if (clearable && value.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onChange("") }) {
+                            Icon(Icons.Outlined.Clear, stringResource(R.string.clear))
+                        }
                     }
-                }
-            } else null,
+                } else null,
     )
 }
 

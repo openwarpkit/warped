@@ -93,6 +93,13 @@ class OfflineEntrySettingsTest {
             val after = runBlocking { repo.read() }
             assertEquals(permanent.id, after.defaultProfile?.entryProfileId)
             assertEquals(temporary.id, after.subscriptions.single().entryProfileId)
+            click(hasContentDescription(str(R.string.tunnels)))
+            click(hasText(main.name))
+            await(hasTestTag("tunnel_name"))
+            row("handshake-choice")
+            click(hasText(str(R.string.warped_choose_server)) and hasAnyAncestor(isDialog()))
+            await(hasTestTag("provider-page"))
+            await(hasTestTag(sourceTag) and hasText(temporary.name))
             row(sourceTag)
             click(hasText(str(R.string.warped_no_entry)) and hasAnyAncestor(isDialog()))
             compose.waitUntil(10_000) {

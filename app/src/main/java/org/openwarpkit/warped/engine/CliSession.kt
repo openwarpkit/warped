@@ -21,7 +21,9 @@ internal class CliEvents(private val address: String, private val handoff: Boole
 
     fun accept(line: String) {
         if (line.contains("[+] [handoff] moved to this line, ")) migrated = true
-        if (line.endsWith("[+] socks5 server listening on $address")) {
+        if (line.endsWith("[+] psiphon is ready; $address leaves through psiphon")) {
+            snapshot = snapshot.copy(state = EngineState.READY)
+        } else if (line.endsWith("[+] socks5 server listening on $address")) {
             if (!handoff || migrated)
                 snapshot = snapshot.copy(state = EngineState.READY, handoffComplete = handoff)
         } else if (line.endsWith("; reconnecting")) {

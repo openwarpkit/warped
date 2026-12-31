@@ -99,6 +99,8 @@ data class WarpProfile(
     val group: String = "",
     val protocol: Protocol = Protocol.MASQUE_H3,
     val endpoint: String = "",
+    val generatedEndpoint: Boolean = false,
+    val trafficIp: IpMode = IpMode.DUAL,
     val scan: Scan = Scan.BALANCED,
     val noise: Noise = Noise.FIREWALL,
     val manual: ManualSettings = ManualSettings(),
@@ -122,6 +124,18 @@ data class WarpProfile(
     override fun toString() = "WarpProfile(id=$id, protocol=$protocol, handshake=$handshake)"
 }
 
+internal const val MASQUE_HANDOFF_PEER = "162.159.198.1:4500"
+
+internal val WarpProfile.automaticHandoff: Boolean
+    get() =
+        protocol == Protocol.MASQUE_H3 &&
+            handshake == Handshake.SUBSCRIPTION &&
+            team.isBlank() &&
+            (generatedEndpoint || endpoint.isBlank())
+
+internal val WarpProfile.preferredEndpoint: String
+    get() = if (automaticHandoff) MASQUE_HANDOFF_PEER else endpoint
+
 @Serializable
 data class WarpSettings(
     val autoConnect: Boolean = false,
@@ -136,12 +150,14 @@ data class WarpSettings(
     val includedApps: Set<String> = emptySet(),
     val splitMode: SplitMode = if (excludedApps.isEmpty()) SplitMode.OFF else SplitMode.BYPASS,
     val psiphonRegions: Set<String> = emptySet(),
+    val psiphonEntries: Map<String, String> = emptyMap(),
 )
 
 data class AppEntry(val packageName: String, val label: String)
 
 sealed interface ExitLocation {
-    data class Known(val address: String, val country: String?) : ExitLocation {
+    data class Known(val address: String, val country: String?, val colo: String? = null) :
+        ExitLocation {
         override fun toString() = "ExitLocation.Known"
     }
 
@@ -165,6 +181,7 @@ data class WarpedState(
     val presets: Map<String, ManualSettings> = emptyMap(),
     val lastImported: ImportedSource? = null,
     val exit: ExitLocation? = null,
+    val connectedSeconds: Long = 0,
 )
 
 interface WarpedActions : WarpCommands {
@@ -188,7 +205,17 @@ interface WarpCommands {
 
     fun deleteSubscription(id: String)
 
-    fun selectServer(subscriptionId: String, serverId: String)
+    fun toggleFavorite(subscriptionId: String, serverId: String)
+
+    fun addPresetSubscription(url: String)
+
+    fun setPsiphonEntry(region: String, profileId: String?)
+
+    fun deleteProfiles(ids: Set<String>)
+
+    fun groupProfiles(ids: Set<String>, group: String)
+
+    fun moveProfile(id: String, targetId: String)
 
     fun setSubscriptionEntry(subscriptionId: String, profileId: String?)
 

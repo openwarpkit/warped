@@ -103,7 +103,7 @@ class SplitRoutingTest {
                 .tunPlan()
         var installed = true
         var closes = 0
-        val tun = TunInterface { current, _ ->
+        val tun = TunInterface { current, _, _ ->
             current.applyApplications(self) { app, include ->
                 include && app == "example.browser" && installed
             }
@@ -119,6 +119,25 @@ class SplitRoutingTest {
         tun.activate { assertEquals(1, closes) }
         tun.close()
         assertEquals(2, closes)
+    }
+
+    @Test
+    fun newWifiNetworkHasTheSameApplicationMembership() {
+        for (mode in SplitMode.entries) {
+            val names = linkedSetOf("missing", "app.a", "app.b", self)
+            val plan =
+                WarpSettings(splitMode = mode, includedApps = names, excludedApps = names).tunPlan()
+            fun policy(renewed: Boolean): List<Pair<String, Boolean>> = buildList {
+                plan.applyApplications(self, renewed) { app, include ->
+                    app != "missing" && add(app to include)
+                }
+            }
+            val normal = policy(false)
+            val renewed = policy(true)
+            assertEquals(normal + normal.first(), renewed)
+            assertEquals(normal.toSet(), renewed.toSet())
+            assertTrue(renewed.all { it.second == (mode == SplitMode.INCLUDE) })
+        }
     }
 
     @Test

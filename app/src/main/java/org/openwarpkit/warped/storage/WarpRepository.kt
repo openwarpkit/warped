@@ -48,7 +48,7 @@ internal constructor(
             }
         }
 
-    suspend fun add(input: String): String {
+    suspend fun add(input: String, preset: Boolean = false): String {
         val url = importer.sourceUrl(input)?.toExternalForm()
         if (url == null) {
             val item = importer.importSource(input)
@@ -62,15 +62,16 @@ internal constructor(
             val result = shared.await()
             if (result.exceptionOrNull() !is CancellationException) return result.getOrThrow()
         }
-        val result = runCatching { publish(input, url) }
+        val result = runCatching { publish(input, url, preset) }
         imports.remove(url, pending)
         pending.complete(result)
         return result.getOrThrow()
     }
 
-    private suspend fun publish(input: String, url: String): String {
+    private suspend fun publish(input: String, url: String, preset: Boolean): String {
         val original = read().subscriptions.firstOrNull { it.url == url }
-        val item = importer.importSource(input, original)
+        if (preset && original != null) return original.id
+        val item = importer.importSource(input, original, preset || original?.preset == true)
         val published = change { current ->
             val existing = current.subscriptions.firstOrNull { it.url == url }
             check(original == null || original == existing)

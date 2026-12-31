@@ -32,10 +32,12 @@ fun WarpProfile.validationError(): ProfileError? {
     )
         return ProfileError.NAME
 
-    if (endpoint.isNotBlank() && !validEndpoint(endpoint.trim(), ip)) return ProfileError.ENDPOINT
+    if (endpoint.isNotBlank() && !validEndpoint(endpoint.trim(), ip, protocol.allowsManual))
+        return ProfileError.ENDPOINT
     if (
         innerEndpoint.isNotBlank() &&
-            (protocol !in multiHop || !validEndpoint(innerEndpoint.trim(), IpMode.DUAL))
+            (protocol !in multiHop ||
+                !validEndpoint(innerEndpoint.trim(), IpMode.DUAL, protocol != Protocol.MIM))
     )
         return ProfileError.ENDPOINT
     if (
@@ -64,7 +66,7 @@ fun WarpProfile.validationError(): ProfileError? {
             return ProfileError.NAT64_IPV6
         }
     }
-    if (!dns.validDns()) return ProfileError.DNS
+    if (!dns.validDns() || dnsAddresses().isEmpty()) return ProfileError.DNS
 
     if (handshake != Handshake.DIRECT && (!protocol.supportsHandoff || ip != IpMode.IPV4)) {
         return ProfileError.HANDSHAKE
@@ -130,8 +132,11 @@ private val nat64Modes = setOf("auto", "off")
 private val nat64Countries = setOf("NL", "GB", "FI", "US")
 private val countryCode = Regex("[a-zA-Z]{2}")
 
-private fun endpointAddress(endpoint: String): InetAddress =
-    InetAddress.getByName(endpoint.trim().substringBeforeLast(':').removeSurrounding("[", "]"))
+private fun endpointAddress(endpoint: String): String {
+    val host = endpoint.trim().substringBeforeLast(':').removeSurrounding("[", "]")
+    return if (host == ProfileGenerator.WARP_HOST) host
+    else InetAddress.getByName(host).hostAddress!!
+}
 
 private fun validNat64(value: String): Boolean {
     if (value.lowercase() in nat64Modes) return true
@@ -163,7 +168,7 @@ internal fun validProxy(url: String): Boolean {
         .getOrDefault(false)
 }
 
-private fun validEndpoint(value: String, ip: IpMode): Boolean {
+private fun validEndpoint(value: String, ip: IpMode, warp: Boolean): Boolean {
     if (value.length !in 1..53) return false
     val port = value.substringAfterLast(':', "")
     if (port.length !in 1..5 || port.any { it !in '0'..'9' } || port.toInt() !in 1..65535)
@@ -173,7 +178,9 @@ private fun validEndpoint(value: String, ip: IpMode): Boolean {
         val bare = host.drop(1).dropLast(1)
         ip != IpMode.IPV4 && ':' in bare && bare.isIpLiteral()
     } else {
-        ip != IpMode.IPV6 && ':' !in host && host.isIpLiteral()
+        ip != IpMode.IPV6 &&
+            ':' !in host &&
+            (host.isIpLiteral() || warp && host == ProfileGenerator.WARP_HOST)
     }
 }
 

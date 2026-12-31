@@ -13,6 +13,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build"
 REVISION = "1a5f00b152a5c715bb3645ac58e5b014a22ec4a2"
+HANDOFF_PATCH = HERE / "masque-handoff.patch"
+PATCH_SHA256 = hashlib.sha256(HANDOFF_PATCH.read_bytes()).hexdigest()
 TARGETS = {
     "arm64-v8a": ("aarch64-linux-android", "aarch64-linux-android"),
     "armeabi-v7a": ("armv7-linux-androideabi", "armv7a-linux-androideabi"),
@@ -70,6 +72,8 @@ def prepare(source, work):
                  "src/manual.rs"):
         if not (work / "aether" / path).is_file():
             raise FileNotFoundError(path)
+    env["GIT_CEILING_DIRECTORIES"] = str(work.parent)
+    run("git", "apply", "--whitespace=error", HANDOFF_PATCH, cwd=work, env=env)
     return work / "aether"
 
 
@@ -161,7 +165,7 @@ def write_receipt(abi, output, tor):
     with output.open("rb") as binary:
         for block in iter(lambda: binary.read(1024 * 1024), b""):
             digest.update(block)
-    data = {"abi": abi, "revision": REVISION, "sha256": digest.hexdigest(), "tor": tor}
+    data = {"abi": abi, "revision": REVISION, "patch": PATCH_SHA256, "sha256": digest.hexdigest(), "tor": tor}
     receipt = BUILD / "receipts" / (abi + ".json")
     receipt.parent.mkdir(parents=True, exist_ok=True)
     staging = receipt.with_suffix(".partial")

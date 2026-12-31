@@ -16,6 +16,7 @@ import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.ProfileError
 import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.ui.common.banner.InfoNotice
+import org.openwarpkit.warped.ui.common.banner.InfoTopic
 
 private enum class HandshakeChoice(@StringRes val label: Int) {
     DIRECT(R.string.warped_direct),
@@ -84,6 +85,6 @@ internal fun HandshakeFields(
     }
     if (error == ProfileError.REGION) FormError(R.string.warped_invalid_region)
     if (profile.handshake != Handshake.DIRECT) {
-        InfoNotice(title = stringResource(R.string.warped_handshake_only))
+        InfoNotice(InfoTopic.HANDSHAKE)
     }
 }

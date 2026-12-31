@@ -14,10 +14,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -53,6 +55,7 @@ import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.subscription.Subscription
 import org.openwarpkit.warped.subscription.SubscriptionServer
 import org.openwarpkit.warped.ui.common.animations.AnimatedFloatIcon
+import org.openwarpkit.warped.update.UpdateBanner
 
 private enum class Tab(
     @StringRes val label: Int,
@@ -63,6 +66,7 @@ private enum class Tab(
     AUTO(R.string.auto_tunnel, Icons.Outlined.Bolt, Icons.Filled.Bolt),
     SUBSCRIPTIONS(R.string.warped_subscriptions, Icons.Outlined.Dns, Icons.Filled.Dns),
     SETTINGS(R.string.settings, Icons.Outlined.Settings, Icons.Filled.Settings),
+    ABOUT(R.string.warped_about, Icons.Outlined.Info, Icons.Filled.Info),
 }
 
 internal class WarpedNavigation : ViewModel() {
@@ -92,11 +96,18 @@ internal class WarpedNavigation : ViewModel() {
     fun edit(
         profile: WarpProfile? = null,
         dns: Boolean = false,
-        firstProfile: Boolean = false,
+        state: WarpedState? = null,
         initialProtocol: Protocol = Protocol.MASQUE_H3,
     ) {
         choosingServer = false
-        editor = ProfileDraft(profile, dns, firstProfile, initialProtocol)
+        editor =
+            ProfileDraft(
+                profile,
+                dns,
+                initialProtocol = initialProtocol,
+                existing = state?.profiles.orEmpty(),
+                manualAvailable = state?.manualAvailable == true,
+            )
     }
 
     fun openProviders() {
@@ -162,7 +173,10 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
                 if (root) {
-                    WarpedNavigationBar(tab, state) { tab = it }
+                    Column {
+                        UpdateBanner()
+                        WarpedNavigationBar(tab, state) { tab = it }
+                    }
                 }
             },
         ) { padding ->
@@ -176,7 +190,7 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
                             ServerPicker(
                                 source = serverSource,
                                 selectedId =
-                                    if (editor == null) serverSource.selectedId
+                                    if (editor == null) null
                                     else
                                         editor.profile
                                             .takeIf {
@@ -186,11 +200,11 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
                                             ?.serverId,
                                 state = state,
                                 results = servers,
+                                choosing = editor != null,
+                                onFavorite = { actions.toggleFavorite(serverSource.id, it) },
                             ) { server ->
                                 if (editor != null) {
                                     navigation.selectServer(serverSource, server)
-                                } else {
-                                    actions.selectServer(serverSource.id, server.id)
                                 }
                                 servers.close()
                             }
@@ -241,7 +255,7 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
                                             onEdit = { navigation.edit(it) },
                                             onAdd = { protocol ->
                                                 navigation.edit(
-                                                    firstProfile = state.profiles.isEmpty(),
+                                                    state = state,
                                                     initialProtocol = protocol,
                                                 )
                                             },
@@ -249,6 +263,7 @@ fun WarpedApp(state: WarpedState, actions: WarpedActions) {
                                     Tab.AUTO -> Automation(state, actions)
                                     Tab.SUBSCRIPTIONS ->
                                         Subscriptions(state, actions, showImport, servers::open)
+                                    Tab.ABOUT -> AboutScreen(snackbar)
                                     Tab.SETTINGS ->
                                         Settings(
                                             state,

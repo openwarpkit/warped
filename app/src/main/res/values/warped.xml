@@ -9,11 +9,9 @@
     <string name="warped_handshake">Handshake</string>
     <string name="warped_handshake_only">The selected server is used only for the handshake.</string>
     <string name="warped_direct">Direct</string>
-    <string name="warped_region">Country code</string>
     <string name="warped_proxy_url">Proxy URL</string>
     <string name="warped_server">Server</string>
     <string name="warped_obfuscation">Obfuscation</string>
-    <string name="warped_manual">Manual</string>
     <string name="warped_scan">Endpoint search</string>
     <string name="warped_reconnecting">Reconnecting</string>
     <string name="warped_failed">Connection failed</string>
@@ -40,9 +38,7 @@
     <string name="warped_select_server">Select a server for the handshake.</string>
     <string name="warped_load_failed">Couldn’t load profiles.</string>
     <string name="warped_save_failed">Couldn’t save changes.</string>
-    <string name="warped_ip_mode">Connection IP version</string>
     <string name="warped_refresh_automatically">Refresh subscriptions automatically</string>
-    <string name="warped_ip_hint">Enter an IP address and port, or leave this empty for automatic search.</string>
     <string name="warped_kill_switch_hint">While the VPN service is running, only apps that use the tunnel lose network access if it drops.</string>
     <string name="warped_carrier">Connect to WARP through</string>
     <string name="warped_verify_certificate">Verify certificate</string>
@@ -78,8 +74,6 @@
     <string name="warped_entry_cycle">Choose another entry tunnel. The chain must not form a loop.</string>
     <string name="warped_entry_unavailable">The entry tunnel is unavailable. Check the profile or choose another one.</string>
     <string name="warped_entry_in_use">This tunnel is used as an entry tunnel. Remove it from other profiles and subscriptions first.</string>
-    <string name="warped_ip_mode_help">Which addresses to use when finding and connecting to a gateway. If unsure, choose IPv4.</string>
-    <string name="warped_ip_mode_ipv4_only">A handshake through an intermediary requires IPv4.</string>
     <string name="warped_dns_custom">Custom</string>
     <string name="warped_dns_hint">Enter comma-separated IP addresses or a DNS over HTTPS URL.</string>
     <string name="warped_dns_invalid">Check the IP addresses or the DNS over HTTPS URL.</string>
@@ -111,4 +105,49 @@
     <string name="warped_wireguard_failed">Couldn’t connect over WireGuard. Check the endpoint and obfuscation settings.</string>
     <string name="warped_masque_failed">Couldn’t connect over MASQUE. Check the endpoint and HTTP version.</string>
     <string name="warped_dns_unresponsive">The selected DNS server isn’t responding.</string>
+    <string name="warped_selected">Selected: %d</string>
+    <string name="warped_select_all">Select all</string>
+    <string name="warped_move">Move</string>
+    <string name="warped_delete_selected">Delete selected tunnels?</string>
+    <string name="warped_close">Close</string>
+    <string name="warped_duration">Connection duration</string>
+    <string name="warped_country">Country</string>
+    <string name="warped_colo">colo</string>
+    <string name="warped_change_endpoint">Change endpoint</string>
+    <string name="warped_traffic_ip">IP version for tunnel traffic</string>
+    <string name="warped_on">On</string>
+    <string name="warped_off">Off</string>
+    <string name="warped_change_i1">Change I1</string>
+    <string name="warped_generate_i1">Generate I1 from a domain</string>
+    <string name="warped_domain">Domain</string>
+    <string name="warped_domain_help">Choose a domain or enter your own.</string>
+    <string name="warped_change_domain">Change domain</string>
+    <string name="warped_generate">Generate</string>
+    <string name="warped_invalid_domain">Check the domain name.</string>
+    <string name="warped_favorite">Add to favorites</string>
+    <string name="warped_unfavorite">Remove from favorites</string>
+    <string name="warped_preset_sources">Preset subscriptions</string>
+    <string name="warped_update_available">Warped %s is available</string>
+    <string name="warped_download">Download</string>
+    <string name="warped_install">Install</string>
+    <string name="warped_download_failed">Couldn’t download the update. Try again.</string>
+    <string name="warped_install_failed">Couldn’t install the update. Check the permission to install apps.</string>
+    <string name="warped_about">About</string>
+    <string name="warped_about_version">Version %1$s (%2$d)</string>
+    <string name="warped_project">Project</string>
+    <string name="warped_author">Author</string>
+    <string name="warped_support_project">Support the project</string>
+    <string name="warped_source_code">Source code</string>
+    <string name="warped_licenses">Licenses</string>
+    <string name="warped_check_updates">Check for updates</string>
+    <string name="warped_community">Community</string>
+    <string name="warped_telegram_chat">Telegram chat</string>
+    <string name="warped_forum">4PDA forum</string>
+    <string name="warped_report_issue">Report an issue</string>
+    <string name="warped_open_link_failed">Couldn’t open the link. Check that a browser is installed.</string>
+    <string name="warped_author_name" translatable="false">llimonix</string>
+    <string name="warped_support_service" translatable="false">CloudTips</string>
+    <string name="warped_source_service" translatable="false">GitHub</string>
+    <string name="warped_author_channel" translatable="false">\@ллимоникс</string>
+    <string name="warped_warp_channel" translatable="false">WARP 1.1.1.1</string>
 </resources>

@@ -26,10 +26,16 @@ class DnsForwardingLifecycleTest {
         val opened = mutableListOf<Descriptor>()
         var accept: (Boolean) -> Boolean = { true }
         var uids = mapOf("test.app" to 7)
-        val tun = TunInterface { plan, active ->
+        val policies = mutableListOf<Boolean>()
+        val tun = TunInterface { plan, active, repeatFirst ->
             TunRequest(if (active) null else plan.pending(uids)) {
                 opened.lastOrNull()?.let { assertEquals(0, it.closes) }
-                if (accept(active)) Descriptor(plan.dns(active)).also(opened::add) else null
+                if (accept(active))
+                    Descriptor(plan.dns(active)).also {
+                        opened.add(it)
+                        policies.add(repeatFirst)
+                    }
+                else null
             }
         }
     }
@@ -97,6 +103,30 @@ class DnsForwardingLifecycleTest {
         tun.ensureBlocked()
         tun.close()
         assertTrue(devices.opened.all { it.closes == 1 })
+    }
+
+    @Test
+    fun wifiRecoveryRenewsTheNetworkOnceWithoutChangingItsDns() = runBlocking {
+        val devices = Devices()
+        val plan = TunPlan("profile", resolvers, route)
+        val tun = devices.tun
+        tun.establish(plan)
+        tun.activate {}
+        devices.accept = { false }
+        assertTrue(runCatching { tun.ensureBlocked() }.isFailure)
+        devices.accept = { true }
+        repeat(2) {
+            tun.ensureBlocked()
+            tun.ensureBlocked()
+            tun.activate { assertEquals(resolvers, it.dns) }
+        }
+        assertEquals(listOf(false, false, true, true, false, false), devices.policies)
+        val mobile = TunPlan("profile", resolvers, route.copy(uplink = Uplink(5, Transport.MOBILE)))
+        tun.establish(mobile)
+        tun.activate {}
+        tun.ensureBlocked()
+        assertEquals(listOf(false, false, false), devices.policies.takeLast(3))
+        tun.close()
     }
 
     @Test

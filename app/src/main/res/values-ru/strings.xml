@@ -5,7 +5,7 @@
     <string name="add_from_qr">Добавить из QR-кода</string>
     <string name="tunnel_name">Имя туннеля</string>
     <string name="dns_servers">DNS-серверы</string>
-    <string name="endpoint">Точка подключения</string>
+    <string name="endpoint">Конечная точка</string>
     <string name="optional">(необязательно)</string>
     <string name="cancel">Отмена</string>
     <string name="unknown_error">Неизвестная ошибка</string>

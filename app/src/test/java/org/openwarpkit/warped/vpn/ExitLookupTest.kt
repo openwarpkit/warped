@@ -31,6 +31,18 @@ class ExitLookupTest {
     }
 
     @Test
+    fun exitMetadataCanBeShownWithoutAnIp() {
+        assertEquals(
+            ExitLocation.Known("", "DE", "FRA"),
+            parseExitTrace("warp=on\nloc=DE\ncolo=FRA"),
+        )
+        assertEquals(ExitLocation.Known("", null, "DME"), parseExitTrace("warp=plus\ncolo=DME"))
+        assertEquals(ExitLocation.Known("", "SE"), parseExitTrace("warp=on\nloc=SE"))
+        assertNull(parseExitTrace("warp=on\ncolo=XYZ123"))
+        assertNull(parseExitTrace("warp=off\nloc=SE\ncolo=ARN"))
+    }
+
+    @Test
     fun unknownCountryNeverBecomesAnAssetPath() {
         for (loc in listOf("", "ZZ", "T1", "GB/../../", "SE\nloc=TR", "SE.svg")) {
             assertEquals(

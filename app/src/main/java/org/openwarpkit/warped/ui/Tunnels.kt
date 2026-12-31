@@ -4,6 +4,7 @@ import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.DragHandle
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +49,7 @@ import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -143,6 +148,12 @@ internal fun ColumnScope.Tunnels(
     var searching by rememberSaveable { mutableStateOf(false) }
     var adding by rememberSaveable { mutableStateOf(false) }
     val openAdd = { adding = true }
+    val selection = remember { mutableStateListOf<String>() }
+    val list = rememberLazyListState()
+    var destination by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(state.profiles) {
+        selection.retainAll(state.profiles.map { it.id }.toSet())
+    }
     val amnezia = stringResource(R.string.warped_amneziawg)
     var query by rememberSaveable { mutableStateOf("") }
     var collapsed by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -169,22 +180,25 @@ internal fun ColumnScope.Tunnels(
         }
     }
 
-    Header(R.string.tunnels) {
-        if (state.profiles.isNotEmpty()) {
-            IconButton(
-                onClick = {
-                    query = ""
-                    searching = !searching
-                },
-            ) {
-                if (searching) Icon(Icons.Outlined.Close, stringResource(R.string.clear))
-                else Icon(Icons.Outlined.Search, stringResource(R.string.search))
-            }
-            IconButton(onClick = openAdd, enabled = !state.busy) {
-                Icon(Icons.Outlined.Add, stringResource(R.string.add_tunnel))
+    if (selection.isNotEmpty()) {
+        SelectionBar(selection, groups.values.flatten().map { it.id }, state, actions)
+    } else
+        Header(R.string.tunnels) {
+            if (state.profiles.isNotEmpty()) {
+                IconButton(
+                    onClick = {
+                        query = ""
+                        searching = !searching
+                    },
+                ) {
+                    if (searching) Icon(Icons.Outlined.Close, stringResource(R.string.clear))
+                    else Icon(Icons.Outlined.Search, stringResource(R.string.search))
+                }
+                IconButton(onClick = openAdd, enabled = !state.busy) {
+                    Icon(Icons.Outlined.Add, stringResource(R.string.add_tunnel))
+                }
             }
         }
-    }
 
     if (state.profiles.isEmpty()) {
         if (state.busy) return
@@ -194,7 +208,7 @@ internal fun ColumnScope.Tunnels(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             EmptyStateHeader(
-                icon = painterResource(R.drawable.ic_warped_foreground),
+                icon = painterResource(R.drawable.warped_logo),
                 branded = true,
                 title = stringResource(R.string.no_tunnels_yet),
             )
@@ -218,7 +232,7 @@ internal fun ColumnScope.Tunnels(
         }
         LaunchedEffect(Unit) { requester.requestFocus() }
     }
-    LazyColumn(Modifier.fillMaxWidth().weight(1f).imePadding()) {
+    LazyColumn(Modifier.fillMaxWidth().weight(1f).imePadding(), state = list) {
         if (groups.isEmpty()) {
             item {
                 Text(
@@ -252,8 +266,28 @@ internal fun ColumnScope.Tunnels(
                     }
                 }
                 if (open) {
+                    val members = profiles.map { it.id }.toSet()
                     items(profiles, key = { it.id }) { profile ->
+                        val selected = profile.id in selection
+                        val draggable = selected && selection.size == 1 && !state.busy
+                        val drag =
+                            if (draggable)
+                                Modifier.dragTunnel(
+                                    profile.id,
+                                    members,
+                                    list,
+                                    { destination = it },
+                                ) {
+                                    actions.moveProfile(profile.id, it)
+                                }
+                            else Modifier
                         TunnelRow(
+                            modifier = Modifier.animateItem().then(drag),
+                            selecting = selection.isNotEmpty(),
+                            selected = selected,
+                            dragging = draggable,
+                            destination = destination == profile.id,
+                            onHold = { if (!selected) selection.add(profile.id) },
                             profile = profile,
                             protocol = profile.protocolLabel(amnezia),
                             control = profile.control(state),
@@ -261,8 +295,15 @@ internal fun ColumnScope.Tunnels(
                             downloaded = state.downloaded,
                             uploaded = state.uploaded,
                             exit = state.exit,
+                            seconds = state.connectedSeconds,
                             handshake = profile.handshakeLabel(state),
-                            onEdit = { onEdit(profile) },
+                            onEdit = {
+                                when {
+                                    selection.isEmpty() -> onEdit(profile)
+                                    selected -> selection.remove(profile.id)
+                                    else -> selection.add(profile.id)
+                                }
+                            },
                             onToggle = { connect ->
                                 if (connect) actions.connect(profile.id) else actions.disconnect()
                             },
@@ -301,8 +342,7 @@ private fun FolderRow(
 internal fun WarpProfile.handshakeServerLabel(state: WarpedState): String? {
     val source = state.subscriptions.firstOrNull { it.id == subscriptionId } ?: return null
     val server = source.servers.firstOrNull { it.id == serverId }?.publicName() ?: return null
-    val provider = source.publicName()
-    return if (provider.isBlank() || provider == server) server else "$provider • $server"
+    return server
 }
 
 internal val WarpProfile.psiphonCountry: String?
@@ -335,6 +375,12 @@ private fun WarpProfile.handshakeLabel(state: WarpedState): String? {
 
 @Composable
 private fun TunnelRow(
+    modifier: Modifier,
+    selecting: Boolean,
+    selected: Boolean,
+    dragging: Boolean,
+    destination: Boolean,
+    onHold: () -> Unit,
     profile: WarpProfile,
     protocol: String,
     control: TunnelControl,
@@ -342,6 +388,7 @@ private fun TunnelRow(
     downloaded: Long,
     uploaded: Long,
     exit: ExitLocation?,
+    seconds: Long,
     handshake: String?,
     onEdit: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -373,17 +420,27 @@ private fun TunnelRow(
         }
     Row(
         modifier =
-            Modifier.fillMaxWidth()
-                .background(if (checked) colors.primary.copy(alpha = 0.07f) else Color.Transparent)
+            modifier
+                .fillMaxWidth()
+                .background(
+                    when {
+                        selected -> colors.secondaryContainer
+                        destination -> colors.primary.copy(alpha = 0.22f)
+                        checked -> colors.primary.copy(alpha = 0.07f)
+                        else -> Color.Transparent
+                    },
+                )
                 .padding(end = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
             modifier =
                 Modifier.weight(1f)
-                    .clickable(
+                    .combinedClickable(
                         role = Role.Button,
-                        onClickLabel = stringResource(R.string.edit_tunnel),
+                        onClickLabel =
+                            if (selecting) null else stringResource(R.string.edit_tunnel),
+                        onLongClick = if (dragging) null else onHold,
                         onClick = onEdit,
                     )
                     .heightIn(min = 76.dp)
@@ -397,7 +454,11 @@ private fun TunnelRow(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
-                if (connecting) {
+                if (dragging) {
+                    Icon(Icons.Outlined.DragHandle, stringResource(R.string.warped_move))
+                } else if (selecting) {
+                    Checkbox(checked = selected, onCheckedChange = null)
+                } else if (connecting) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                 } else {
                     Box(Modifier.size(10.dp).background(dot, CircleShape))
@@ -453,9 +514,23 @@ private fun TunnelRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
+                    Text(
+                        stringResource(R.string.warped_duration) +
+                            " " +
+                            "%02d:%02d:%02d"
+                                .format(
+                                    java.util.Locale.ROOT,
+                                    seconds / 3600,
+                                    seconds / 60 % 60,
+                                    seconds % 60,
+                                ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
         }
+        if (selecting) return@Row
         VerticalDivider(Modifier.height(32.dp))
         Spacer(Modifier.width(16.dp))
         WarpedSwitch(

@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +48,7 @@ import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -63,8 +67,10 @@ import org.openwarpkit.warped.model.WarpedActions
 import org.openwarpkit.warped.model.WarpedState
 import org.openwarpkit.warped.subscription.Subscription
 import org.openwarpkit.warped.subscription.SubscriptionServer
+import org.openwarpkit.warped.subscription.presetUrls
 import org.openwarpkit.warped.ui.common.EmptyStateHeader
 import org.openwarpkit.warped.ui.common.banner.InfoNotice
+import org.openwarpkit.warped.ui.common.banner.InfoTopic
 import org.openwarpkit.warped.ui.common.functions.rememberClipboardHelper
 
 internal fun SubscriptionServer.publicName(): String {
@@ -72,9 +78,32 @@ internal fun SubscriptionServer.publicName(): String {
     return runCatching { URI(link).host }.getOrNull() ?: protocol.uppercase()
 }
 
+internal fun publicSourceName(url: String): String? {
+    val uri = runCatching { URI(url) }.getOrNull() ?: return null
+    val host = uri.host?.lowercase() ?: return null
+    val parts = uri.rawPath.orEmpty().removePrefix("/").split("/")
+    if (
+        host in setOf("raw.githubusercontent.com", "github.com", "www.github.com") &&
+            parts.size >= 4 &&
+            parts.take(2).all {
+                it.matches(Regex("[a-zA-Z0-9._-]{1,100}")) && it !in setOf(".", "..")
+            }
+    ) {
+        return parts.take(2).joinToString("/")
+    }
+    return host
+}
+
 internal fun Subscription.publicName(): String =
-    url?.let { runCatching { URI(it).host }.getOrNull() }
-        ?: servers.firstOrNull()?.publicName().orEmpty()
+    url?.let(::publicSourceName) ?: servers.firstOrNull()?.publicName().orEmpty()
+
+internal fun Subscription.displayName(sources: List<Subscription>): String {
+    val base = publicName()
+    if ('/' !in base || url == null) return base
+    val matching = sources.filter { it.url != null && it.publicName().equals(base, true) }
+    val index = matching.indexOfFirst { it.id == id }
+    return if (index > 0) "$base (${index + 1})" else base
+}
 
 internal class SubscriptionDraft {
     val input = TextFieldState()
@@ -102,6 +131,7 @@ internal class ProviderSelection(
 
 private enum class SourceStep {
     PICK,
+    PRESETS,
     PSIPHON,
 }
 
@@ -154,8 +184,8 @@ internal fun Subscriptions(
                 EmptyStateHeader(
                     icon = rememberVectorPainter(Icons.Outlined.Dns),
                     title = stringResource(R.string.warped_no_servers),
-                    message = stringResource(R.string.warped_handshake_only),
                 )
+                InfoNotice(InfoTopic.HANDSHAKE, horizontalPadding = 0.dp)
                 Button(
                     onClick = newSource,
                     enabled = !state.busy,
@@ -169,7 +199,7 @@ internal fun Subscriptions(
         } else {
             LazyColumn(Modifier.weight(1f).imePadding()) {
                 item {
-                    InfoNotice(title = stringResource(R.string.warped_handshake_only))
+                    InfoNotice(InfoTopic.HANDSHAKE)
                     if (selection == null && state.subscriptions.any { it.url != null }) {
                         ToggleRow(
                             title = R.string.warped_refresh_automatically,
@@ -182,12 +212,11 @@ internal fun Subscriptions(
                 }
                 items(regions, key = { "psiphon:$it" }) { code ->
                     PsiphonSourceRow(code, state, actions, selection)
+                    PsiphonEntryField(code, state, actions)
                 }
                 items(state.subscriptions, key = { it.id }) { source ->
                     SourceRow(source, state, actions, onServers, selection)
-                    if (selection == null) {
-                        SubscriptionEntryField(source, state, actions)
-                    }
+                    SubscriptionEntryField(source, state, actions)
                 }
             }
         }
@@ -201,6 +230,7 @@ internal fun Subscriptions(
                     listOf(
                         stringResource(R.string.warped_add_subscription),
                         stringResource(R.string.warped_add_psiphon),
+                        stringResource(R.string.warped_preset_sources),
                     ),
                 selected = -1,
                 onDismiss = { step = null },
@@ -208,9 +238,17 @@ internal fun Subscriptions(
                 if (index == 0) {
                     step = null
                     onAdd()
-                } else {
-                    step = SourceStep.PSIPHON
-                }
+                } else step = if (index == 1) SourceStep.PSIPHON else SourceStep.PRESETS
+            }
+        SourceStep.PRESETS ->
+            ChoiceDialog(
+                title = R.string.warped_preset_sources,
+                labels = presetUrls.map { checkNotNull(publicSourceName(it)) },
+                selected = -1,
+                onDismiss = { step = null },
+            ) { index ->
+                step = null
+                actions.addPresetSubscription(presetUrls[index])
             }
         SourceStep.PSIPHON ->
             AddPsiphonDialog(
@@ -239,7 +277,7 @@ private fun SourceRow(
     selection: ProviderSelection?,
 ) {
     val busy = state.busy
-    val name = remember(source) { source.publicName() }
+    val name = remember(source, state.subscriptions) { source.displayName(state.subscriptions) }
     val direct = source.servers.singleOrNull()?.takeIf { source.url == null }
     val title =
         if (direct != null) name
@@ -277,10 +315,6 @@ private fun SourceRow(
             DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
                 .format(Date(source.updatedAt))
         }
-    val server =
-        direct?.protocol?.uppercase()
-            ?: source.selected?.publicName()
-            ?: stringResource(R.string.warped_select_server)
     Row(
         modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -296,13 +330,6 @@ private fun SourceRow(
                 title,
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                server,
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -385,13 +412,16 @@ internal fun ImportSubscription(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(stringResource(R.string.warped_handshake_only))
-                SensitiveField(
-                    label = R.string.warped_source,
-                    modifier = Modifier.testTag("warped_source"),
-                    input = draft.input,
+                InfoNotice(InfoTopic.HANDSHAKE, horizontalPadding = 0.dp)
+                OutlinedTextField(
+                    state = draft.input,
+                    label = { Text(stringResource(R.string.warped_source)) },
+                    modifier = Modifier.fillMaxWidth().testTag("warped_source"),
                     enabled = !state.busy,
-                    error = state.errorRes,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    isError = state.errorRes != null,
+                    supportingText = state.errorRes?.let { { Text(stringResource(it)) } },
                 )
                 TextButton(
                     enabled = !state.busy,

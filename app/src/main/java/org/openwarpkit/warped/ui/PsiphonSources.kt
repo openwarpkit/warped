@@ -4,9 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -15,7 +13,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,8 +27,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import java.util.Locale
 import org.openwarpkit.warped.R
@@ -105,10 +100,45 @@ internal fun PsiphonSourceRow(
         ) {
             deleting = false
             actions.saveSettings(
-                state.settings.copy(psiphonRegions = state.settings.psiphonRegions - region),
+                state.settings.copy(
+                    psiphonRegions = state.settings.psiphonRegions - region,
+                    psiphonEntries = state.settings.psiphonEntries - region,
+                ),
             )
         }
     }
+}
+
+@Composable
+internal fun RegionChoice(
+    code: String,
+    optional: Boolean,
+    enabled: Boolean,
+    onChange: (String) -> Unit,
+) {
+    val locale = LocalConfiguration.current.locales[0]
+    val names =
+        remember(locale) {
+            countries.associateWith {
+                Locale.Builder().setRegion(it).build().getDisplayCountry(locale).ifBlank { it }
+            }
+        }
+    val options =
+        remember(locale, optional) {
+            val collator = java.text.Collator.getInstance(locale)
+            (if (optional) listOf("") else emptyList()) +
+                names.keys.sortedWith { a, b ->
+                    collator.compare(names.getValue(a), names.getValue(b))
+                }
+        }
+    ChoiceRow(
+        title = R.string.warped_country,
+        value = code.takeIf { it in options },
+        options = options,
+        enabled = enabled,
+        label = { if (it.isEmpty()) stringResource(R.string.automatic) else names.getValue(it) },
+        onChange = onChange,
+    )
 }
 
 @Composable
@@ -119,7 +149,6 @@ internal fun AddPsiphonDialog(
 ) {
     var region by rememberSaveable { mutableStateOf("") }
     val valid = region.isPsiphonRegion()
-    val invalid = region.length >= 2 && !valid
     AlertDialog(
         title = { Text(stringResource(R.string.warped_add_psiphon)) },
         onDismissRequest = onDismiss,
@@ -128,26 +157,7 @@ internal fun AddPsiphonDialog(
                 Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
-                    value = region,
-                    onValueChange = { input ->
-                        val value = input.trim()
-                        if (value.length <= 2 && value.all { it in 'A'..'Z' || it in 'a'..'z' })
-                            region = value.uppercase()
-                    },
-                    modifier = Modifier.fillMaxWidth().testTag("psiphon-region"),
-                    label = { Text(stringResource(R.string.warped_region)) },
-                    keyboardOptions =
-                        KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Characters,
-                            keyboardType = KeyboardType.Ascii,
-                        ),
-                    singleLine = true,
-                    isError = invalid,
-                    enabled = !busy,
-                )
-                if (invalid) FormError(R.string.warped_invalid_region)
-                if (valid) CountryName(region)
+                RegionChoice(region, optional = false, enabled = !busy) { region = it }
             }
         },
         confirmButton = {

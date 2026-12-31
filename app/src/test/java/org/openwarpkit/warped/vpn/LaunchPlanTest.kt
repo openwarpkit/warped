@@ -15,6 +15,48 @@ class LaunchPlanTest {
         p.plan(45000, home, home.absolutePath, helper)
 
     @Test
+    fun trafficFamilyIsIndependentOfHandshakeAndAppliesToBothRoutesAndDns() {
+        for (family in IpMode.entries) {
+            val p =
+                profile.copy(
+                    endpoint = "162.159.198.1:443",
+                    trafficIp = family,
+                    handshake = Handshake.PSIPHON,
+                    region = "DE",
+                )
+            val route = Route(p, null, Uplink(3, Transport.WIFI), emptySet(), false, false)
+            val plan = TunPlan(p.name, p.dnsAddresses(), route)
+            val args = compile(p).arguments
+            assertTrue("-4" in args)
+            assertTrue(p.endpoint in args)
+            val blocks = args[args.indexOf("--route-block") + 1].split(',')
+            assertEquals(family == IpMode.IPV4, "::/0" in blocks)
+            assertEquals(family == IpMode.IPV6, "0.0.0.0/0" in blocks)
+            assertEquals(family != IpMode.IPV6, plan.ipv4)
+            assertEquals(family != IpMode.IPV4, plan.ipv6)
+            assertTrue(plan.dns(true).all { (':' in it) == (family == IpMode.IPV6) })
+        }
+        val v6 = profile.copy(trafficIp = IpMode.IPV6, dns = "1.1.1.1,2606:4700:4700::1111")
+        assertEquals(listOf("2606:4700:4700::1111"), v6.dnsAddresses())
+        assertEquals(ProfileError.DNS, v6.copy(dns = "1.1.1.1").validationError())
+        val doh = v6.copy(dns = "https://example.org/dns-query")
+        assertTrue("--warped-doh" in compile(doh).arguments)
+        assertTrue(compile(doh).arguments.any { it.endsWith(",0.0.0.0/0") })
+    }
+
+    @Test
+    fun psiphonUsesItsTemporaryHelperWithoutReplacingThePermanentRoute() {
+        val p = profile.copy(handshake = Handshake.PSIPHON, region = "DE")
+        val helper = "socks5://127.0.0.1:35001"
+        val args = p.plan(45000, home, home.absolutePath, helper, upstreamPort = 36002).arguments
+        assertEquals(helper, args[args.indexOf("--handshake-via") + 1])
+        assertEquals("socks5://127.0.0.1:36002", args[args.indexOf("--upstream") + 1])
+        assertThrows(IllegalArgumentException::class.java) {
+            compile(p, "socks5://example.org:35001")
+        }
+    }
+
+    @Test
     fun localBindingAndIdentityHaveDeterministicPaths() {
         val args = compile(profile).arguments
         assertEquals("127.0.0.1:45000", args[args.indexOf("--bind") + 1])

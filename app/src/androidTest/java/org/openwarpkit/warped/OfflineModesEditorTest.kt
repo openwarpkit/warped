@@ -200,6 +200,42 @@ class OfflineModesEditorTest {
         )
 
     @Test
+    fun amneziaDomainAndGatewayButtonsChangeGeneratedProfile() = isolated { repo ->
+        pickNewTunnel(R.string.warped_amneziawg, empty = true)
+        field("tunnel_name", "WARP")
+        show(hasText(string(R.string.warped_on)))
+        tap(hasContentDescription(string(R.string.warped_change_i1)))
+        tap(hasContentDescription(string(R.string.warped_generate_i1)))
+        val input = hasTestTag("i1-domain")
+        awaitNode(input)
+        compose.onNode(input).performTextReplacement("https://example.org")
+        compose.onNodeWithText(string(R.string.warped_generate)).assertIsNotEnabled()
+        compose.onNode(input).performTextReplacement("example.org")
+        compose.onNodeWithText(string(R.string.warped_generate)).performClick()
+        compose.waitUntil(10000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        val endpoint = hasTestTag("endpoint")
+        show(endpoint)
+        val first =
+            compose
+                .onNode(endpoint)
+                .fetchSemanticsNode()
+                .config[SemanticsProperties.EditableText]
+                .text
+        tap(hasContentDescription(string(R.string.warped_change_endpoint)))
+        save()
+        awaitNode(hasContentDescription("WARP"))
+        val saved = runBlocking { repo.read().profiles.single() }
+        assertEquals(126, saved.manual.i1.length)
+        assertTrue(saved.manual.i1.matches(Regex("<b 0xc[0-9a-f]0000000101[0-9a-f]{108}>")))
+        assertEquals(7, saved.manual.jc)
+        assertEquals(40, saved.manual.jmin)
+        assertEquals(70, saved.manual.jmax)
+        assertTrue(saved.endpoint.isNotBlank() && saved.endpoint != first)
+        pickNewTunnel(R.string.warped_masque, empty = false)
+        field("tunnel_name", "WARP 2")
+    }
+
+    @Test
     fun bothAddButtonsChooseTheTunnelFamilyAndSaveTheRightType() = isolated { repo ->
         awaitNode(hasText(string(R.string.no_tunnels_yet)))
         pickNewTunnel(R.string.warped_amneziawg, empty = true)
@@ -214,7 +250,7 @@ class OfflineModesEditorTest {
         assertTrue(wg.noise != Noise.OFF)
 
         open(wg.name)
-        choose(R.string.warped_obfuscation, "off")
+        choose(R.string.warped_obfuscation, string(R.string.warped_off))
         save()
         awaitNode(hasContentDescription("A"))
         compose.onNodeWithText("WireGuard").assertIsDisplayed()
@@ -223,8 +259,8 @@ class OfflineModesEditorTest {
 
         pickNewTunnel(R.string.warped_masque, empty = false)
         show(hasText(string(R.string.warped_http3)))
-        show(hasText(string(R.string.warped_ip_mode_help)))
-        compose.onNodeWithText(string(R.string.warped_ip_mode)).assertIsEnabled()
+        show(hasText(string(R.string.warped_traffic_ip)))
+        compose.onNodeWithText(string(R.string.warped_traffic_ip)).assertIsEnabled()
         replace("tunnel_name", "B")
         httpVersion(R.string.warped_http2)
         show(hasText(string(R.string.warped_carrier)))
@@ -243,17 +279,27 @@ class OfflineModesEditorTest {
     fun psiphonCarrierSavesAnExplicitRegionAndCanReturnToAutomatic() {
         val profile = WarpProfile(name = "A", handshake = Handshake.PSIPHON, region = "DE")
         edit(profile) {
-            show(hasText(string(R.string.warped_ip_mode_ipv4_only)))
-            compose.onNodeWithText(string(R.string.warped_ip_mode)).assertIsNotEnabled()
+            show(hasText(string(R.string.warped_traffic_ip)))
+            compose.onNodeWithText(string(R.string.warped_traffic_ip)).assertIsEnabled()
             httpVersion(R.string.warped_http2)
             choose(R.string.warped_carrier, "Psiphon")
-            field("region", "")
-            replace("region", "gb")
-            field("region", "GB")
+            tap(hasText(string(R.string.warped_country)))
+            val country =
+                java.util.Locale.UK.getDisplayCountry(
+                    compose.activity.resources.configuration.locales[0],
+                )
+            val search = hasSetTextAction() and hasAnyAncestor(isDialog())
+            awaitNode(search)
+            compose.onNode(search).performTextReplacement(country)
+            val option =
+                hasText(country) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)
+            awaitNode(option)
+            compose.onNode(option).performClick()
+            show(hasText(country))
             httpVersion(R.string.warped_http3)
             show(hasText(string(R.string.warped_handshake)))
             httpVersion(R.string.warped_http2)
-            field("region", "GB")
+            show(hasText(country))
             val h2 =
                 profile.copy(
                     protocol = Protocol.MASQUE_H2,
@@ -262,10 +308,10 @@ class OfflineModesEditorTest {
                     region = "GB",
                 )
             saveAndReopen(h2)
-            field("region", "GB")
-            replace("region", "")
+            show(hasText(country))
+            choose(R.string.warped_country, string(R.string.automatic))
             saveAndReopen(h2.copy(region = ""))
-            field("region", "")
+            show(hasText(string(R.string.automatic)))
         }
     }
 
@@ -355,7 +401,7 @@ class OfflineModesEditorTest {
                 )
         edit(classic) {
             compose.onNodeWithText(string(R.string.protocol)).assertDoesNotExist()
-            show(hasText(string(R.string.warped_manual)))
+            show(hasText(string(R.string.warped_on)))
             show(hasText("<r 6>"))
             val updated = classic.copy(endpoint = "192.0.2.8:2408")
             replace("endpoint", updated.endpoint)

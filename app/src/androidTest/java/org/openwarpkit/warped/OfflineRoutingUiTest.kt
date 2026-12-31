@@ -20,11 +20,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.openwarpkit.warped.model.*
+import org.openwarpkit.warped.storage.NoticeDismissals
 import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.storage.WarpRepository
 import org.openwarpkit.warped.subscription.ShareLink
 import org.openwarpkit.warped.subscription.Subscription
 import org.openwarpkit.warped.ui.WarpedNavigation
+import org.openwarpkit.warped.ui.common.banner.InfoTopic
 import org.openwarpkit.warped.ui.renderFlag
 
 @RunWith(AndroidJUnit4::class)
@@ -102,6 +104,94 @@ class OfflineRoutingUiTest {
     }
 
     @Test
+    fun selectingGroupingAndDeletingOnHome() = verifyDraft { repo ->
+        val a = WarpProfile(name = "Alpha")
+        val b = WarpProfile(name = "Beta")
+        val c = WarpProfile(name = "Gamma")
+        runBlocking { repo.change { WarpData().save(a).save(b).save(c) } }
+        await(hasText(a.name))
+        compose.onNodeWithText(a.name).performTouchInput { longClick() }
+        await(hasContentDescription(str(R.string.warped_move)))
+        click(hasText(b.name))
+        compose.onNodeWithContentDescription(str(R.string.warped_move)).assertDoesNotExist()
+        click(hasContentDescription(str(R.string.move_to_group)))
+        val group = hasSetTextAction() and hasAnyAncestor(isDialog())
+        await(group)
+        compose.onNode(group).performTextReplacement("Office")
+        dialogClick(R.string.warped_move)
+        compose.waitUntil(5000) { repo.data.value?.profiles?.count { it.group == "Office" } == 2 }
+        await(hasText(a.name))
+        compose.onNodeWithText(a.name).performTouchInput { longClick() }
+        await(hasContentDescription(str(R.string.warped_move)))
+        click(hasText(b.name))
+        click(hasContentDescription(str(R.string.delete)))
+        dialogClick(R.string.delete)
+        compose.waitUntil(5000) { repo.data.value?.profiles == listOf(c) }
+        assertEquals(c.id, repo.data.value?.defaultProfile?.id)
+    }
+
+    @Test
+    fun connectionShowsColoAndElapsedTimeAndSurvivesMissingMetadata() = verifyDraft { repo ->
+        val profile = WarpProfile(name = "Display")
+        runBlocking { repo.change { WarpData().save(profile) } }
+        await(hasText(profile.name))
+        val app = compose.activity.warped
+        try {
+            val connected =
+                VpnStatus(
+                    profile.id,
+                    Phase.CONNECTED,
+                    1024,
+                    2048,
+                    ExitLocation.Known("203.0.113.24", "SE", "ARN"),
+                    3661,
+                )
+            app.report(connected)
+            await(hasText("ARN"))
+            await(hasText("01:01:01", substring = true))
+            compose.onNode(hasText("203.0.113.24", substring = true)).assertDoesNotExist()
+            app.report(
+                connected.copy(
+                    exit = ExitLocation.Unavailable,
+                    connectedSeconds = 3662,
+                    uploaded = 2048,
+                    downloaded = 4096,
+                ),
+            )
+            await(hasText("01:01:02", substring = true))
+            compose.onNodeWithText("ARN").assertDoesNotExist()
+            compose.onNodeWithText(str(R.string.tunnel_state_connected)).assertExists()
+            compose.onNodeWithText(profile.name).performTouchInput { longClick() }
+            click(hasContentDescription(str(R.string.delete)))
+            await(hasText(str(R.string.delete_active_message)))
+            assertEquals(profile, runBlocking { repo.read().profiles.single() })
+        } finally {
+            app.report(VpnStatus())
+        }
+    }
+
+    @Test
+    fun dragOneSelectedRow() = verifyDraft { repo ->
+        val rows = listOf("Alpha", "Beta", "Gamma").map { WarpProfile(name = it) }
+        runBlocking { repo.change { WarpData(profiles = rows) } }
+        await(hasText("Alpha"))
+        compose.onNodeWithText("Alpha").performTouchInput { longClick() }
+        await(hasContentDescription(str(R.string.warped_move)))
+        val node = compose.onNodeWithText("Alpha")
+        val distance =
+            compose.onNodeWithText("Gamma").fetchSemanticsNode().boundsInRoot.center.y -
+                node.fetchSemanticsNode().boundsInRoot.center.y
+        node.performTouchInput {
+            down(center)
+            advanceEventTime(900)
+            repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, distance / 12f), 32L) }
+            up()
+        }
+        compose.waitUntil(5000) { repo.data.value?.profiles?.last() == rows.first() }
+        assertEquals(listOf(rows[1], rows[2], rows[0]), repo.data.value?.profiles)
+    }
+
+    @Test
     fun backValidatesSavesOrDiscardsAndShowsPinnedServer() = verifyDraft { repo ->
         val servers =
             listOf("First", "Second").mapIndexed { i, name ->
@@ -116,7 +206,7 @@ class OfflineRoutingUiTest {
                 serverId = servers.last().id,
             )
         runBlocking { repo.change { WarpData().put(source).save(profile) } }
-        val label = hasText(str(R.string.warped_handshake_prefix) + " example.org • Second")
+        val label = hasText(str(R.string.warped_handshake_prefix) + " Second")
         await(label)
         click(label)
         val field = hasTestTag("tunnel_name")
@@ -140,7 +230,7 @@ class OfflineRoutingUiTest {
         await(label)
         assertEquals("WARP 2", runBlocking { repo.read() }.profiles.single().name)
         click(hasContentDescription(str(R.string.warped_subscriptions)))
-        click(hasText("First"))
+        click(hasTestTag("provider-${source.id}"))
         await(hasTestTag("server-page"))
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithContentDescription(str(R.string.settings)).assertDoesNotExist()
@@ -149,13 +239,34 @@ class OfflineRoutingUiTest {
                 hasContentDescription(str(R.string.warped_test_servers)),
         )
         await(hasText(str(R.string.warped_no_response), substring = true))
-        click(hasText("Second"))
+        val starLabel = str(R.string.warped_favorite)
+        compose.onNodeWithText(starLabel).assertDoesNotExist()
+        compose.onAllNodesWithContentDescription(starLabel)[1].performTouchInput { longClick() }
+        await(hasText(starLabel))
+        assertTrue(runBlocking { repo.read() }.subscriptions.single().favorites.isEmpty())
+        compose.waitUntil(5000) {
+            compose.onAllNodesWithText(starLabel).fetchSemanticsNodes().isEmpty()
+        }
+        compose.onAllNodesWithContentDescription(starLabel)[1].performClick()
+        await(hasContentDescription(str(R.string.warped_unfavorite)))
+        val updated = runBlocking { repo.read() }.subscriptions.single()
+        assertEquals(setOf(servers.last().id), updated.favorites)
+        assertEquals(servers.first().id, updated.selectedId)
+        systemBack()
         await(hasContentDescription(str(R.string.settings)))
-        await(hasText("Second"))
-        assertEquals(
-            servers.last().id,
-            runBlocking { repo.read() }.subscriptions.single().selectedId,
+        click(hasContentDescription(str(R.string.tunnels)))
+        click(label)
+        chooseProvider()
+        chooseSource(updated)
+        await(hasContentDescription(str(R.string.warped_unfavorite)))
+        assertTrue(
+            compose.onNodeWithText("Second").fetchSemanticsNode().boundsInRoot.top <
+                compose.onNodeWithText("First").fetchSemanticsNode().boundsInRoot.top,
         )
+        click(hasContentDescription(str(R.string.warped_unfavorite)))
+        compose.waitUntil(5000) {
+            repo.data.value?.subscriptions?.single()?.favorites?.isEmpty() == true
+        }
     }
 
     @Test
@@ -174,7 +285,7 @@ class OfflineRoutingUiTest {
         await(hasText(str(R.string.warped_no_response)))
         systemBack()
         await(hasContentDescription(str(R.string.settings)))
-        compose.onNodeWithText("Node2").assertIsDisplayed()
+        compose.onNodeWithText("Node2").assertDoesNotExist()
         assertEquals(nodes[2].id, runBlocking { repo.read() }.subscriptions.single().selectedId)
     }
 
@@ -224,14 +335,14 @@ class OfflineRoutingUiTest {
         await(server)
         assertEquals(before, offset(), 0.01f)
         assertEquals(unsaved, draftProfile())
-        compose.onNodeWithText("example.org • Node25").assertIsDisplayed()
+        compose.onNodeWithText("Node25").assertIsDisplayed()
         chooseProvider()
         chooseSource(source)
         compose.onNodeWithTag("server-search").performTextReplacement("Node38")
         click(result)
         await(server)
         assertEquals(before, offset(), 0.01f)
-        compose.onNodeWithText("example.org • Node38").assertIsDisplayed()
+        compose.onNodeWithText("Node38").assertIsDisplayed()
         compose.onNodeWithText(str(R.string.warped_server)).assertDoesNotExist()
         compose.onNodeWithText(str(R.string.warped_subscriptions)).assertDoesNotExist()
         assertEquals(unsaved.copy(serverId = servers[38].id), draftProfile())
@@ -298,20 +409,30 @@ class OfflineRoutingUiTest {
         click(hasContentDescription(str(R.string.warped_subscriptions)))
         click(hasTestTag("source-add"))
         dialogClick(R.string.warped_add_psiphon)
-        val input = hasTestTag("psiphon-region")
-        await(input)
-        compose.onNode(input).performTextReplacement("ZZ")
         compose.onNodeWithTag("psiphon-commit").assertIsNotEnabled()
-        compose.onNodeWithText(str(R.string.warped_invalid_region)).assertExists()
-        compose.onNode(input).performTextReplacement("de")
+        dialogClick(R.string.warped_country)
+        val name =
+            java.util.Locale.GERMANY.getDisplayCountry(
+                compose.activity.resources.configuration.locales[0],
+            )
+        val input = hasSetTextAction() and hasAnyAncestor(isDialog())
+        await(input)
+        compose.onNode(input).performTextReplacement(name)
+        click(hasText(name) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected))
         click(hasTestTag("psiphon-commit"))
         await(hasTestTag("psiphon-DE"))
+        click(hasTestTag("psiphon-entry-DE"))
+        click(hasText("Plain") and hasAnyAncestor(isDialog()))
+        compose.waitUntil(5000) {
+            repo.data.value?.settings?.psiphonEntries?.get("DE") == direct.id
+        }
         assertTrue(runBlocking { repo.read().settings.psiphonRegions.contains("DE") })
         click(hasContentDescription(str(R.string.tunnels)))
         click(hasText(profile.name))
         await(hasTestTag("tunnel_name"))
         chooseProvider()
         assertEquals(profile, draftProfile())
+        await(hasTestTag("psiphon-entry-DE") and hasText(direct.name))
         click(hasTestTag("psiphon-DE"))
         await(hasTestTag("handshake-choice"))
         val selected = draftProfile()
@@ -363,6 +484,114 @@ class OfflineRoutingUiTest {
         systemBack()
         await(hasTestTag("handshake-choice"))
         assertEquals(selected, draftProfile())
+    }
+
+    @Test
+    fun aboutTabRestoresAfterRecreationAndBackReturnsHome() {
+        val about = hasContentDescription(str(R.string.warped_about))
+        click(about)
+        val version =
+            compose.activity.getString(
+                R.string.warped_about_version,
+                BuildConfig.VERSION_NAME,
+                BuildConfig.VERSION_CODE,
+            )
+        await(hasText(version))
+        compose.onNode(about).assertIsSelected()
+        compose.onNodeWithText(str(R.string.warped_author_name)).assertIsDisplayed()
+        compose.onNodeWithText(str(R.string.warped_author_channel)).performScrollTo()
+        val first = compose.onNodeWithText(str(R.string.warped_author_channel))
+        val second = compose.onNodeWithText(str(R.string.warped_warp_channel))
+        second.performScrollTo()
+        assertTrue(
+            first.fetchSemanticsNode().boundsInRoot.top <
+                second.fetchSemanticsNode().boundsInRoot.top,
+        )
+        compose.activityRule.scenario.recreate()
+        await(hasText(version))
+        compose.onNode(about).assertIsSelected()
+        systemBack()
+        await(hasText(str(R.string.tunnels)))
+    }
+
+    @Test
+    fun closedTopicsSurviveReloadAndNewTopicsStartVisible() {
+        val app = compose.activity.warped
+        val file = "test-notices-${java.util.UUID.randomUUID()}"
+        try {
+            val preferences = app.getSharedPreferences(file, android.content.Context.MODE_PRIVATE)
+            val old = NoticeDismissals(preferences)
+            assertEquals(InfoTopic.entries.size, InfoTopic.entries.map { it.key }.toSet().size)
+            val handshake = InfoTopic.HANDSHAKE.key
+            val entry = InfoTopic.PROFILE_ENTRY.key
+            val subscription = InfoTopic.SUBSCRIPTION_ENTRY.key
+            assertFalse(handshake in old)
+            old.dismiss(handshake)
+            old.dismiss(handshake)
+            val afterUpdate = NoticeDismissals(preferences)
+            assertTrue(handshake in afterUpdate)
+            assertFalse(entry in afterUpdate)
+            assertFalse(subscription in afterUpdate)
+            afterUpdate.dismiss(entry)
+            val restarted = NoticeDismissals(preferences)
+            assertTrue(handshake in restarted)
+            assertTrue(entry in restarted)
+            assertFalse(subscription in restarted)
+            assertFalse("new_feature" in restarted)
+        } finally {
+            app.deleteSharedPreferences(file)
+        }
+    }
+
+    @Test
+    fun readableSubscriptionLinkPresetsAndDismissibleNotice() = verifyDraft { repo ->
+        val server = checkNotNull(ShareLink.parse("trojan://demo@127.0.0.1:1#Test"))
+        val source =
+            Subscription(
+                "https://raw.githubusercontent.com/example/demo/main/list",
+                listOf(server),
+                null,
+                1L,
+            )
+        val tunnel =
+            WarpProfile(
+                name = "WARP",
+                handshake = Handshake.SUBSCRIPTION,
+                subscriptionId = source.id,
+                serverId = server.id,
+            )
+        runBlocking { repo.change { WarpData().put(source).save(tunnel) } }
+        click(hasContentDescription(str(R.string.warped_subscriptions)))
+        await(hasText("example/demo", substring = true))
+        val hint = str(R.string.warped_handshake_only)
+        if (InfoTopic.HANDSHAKE.key !in compose.activity.warped.dismissedNotices) {
+            click(hasContentDescription(str(R.string.warped_close)))
+        }
+        compose.onNodeWithText(hint).assertDoesNotExist()
+        compose.activityRule.scenario.recreate()
+        await(hasText("example/demo", substring = true))
+        compose.onNodeWithText(hint).assertDoesNotExist()
+        click(hasTestTag("source-add"))
+        dialogClick(R.string.warped_preset_sources)
+        await(hasText("roosterkid/openproxylist"))
+        dialogClick(R.string.cancel)
+        click(hasTestTag("source-add"))
+        dialogClick(R.string.warped_add_subscription)
+        val link = "https://example.org/subscription"
+        val field = hasTestTag("warped_source")
+        await(field)
+        compose.onNodeWithText(hint).assertDoesNotExist()
+        compose.onNode(field).performTextReplacement(link)
+        compose.onNode(field).assert(hasText(link))
+        compose.onNode(field).assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Password))
+        dialogClick(R.string.cancel)
+        click(hasContentDescription(str(R.string.tunnels)))
+        click(hasText(tunnel.name))
+        await(hasTestTag("handshake-choice"))
+        compose.onNodeWithText(hint).assertDoesNotExist()
+        chooseProvider()
+        await(hasTestTag("provider-${source.id}"))
+        compose.onNodeWithText(hint).assertDoesNotExist()
     }
 
     @Test
