@@ -102,6 +102,11 @@ internal fun ColumnScope.Settings(
 ) {
     val context = LocalContext.current
     val settings = state.settings
+    var showProxy by rememberSaveable { mutableStateOf(false) }
+    if (showProxy && settings.proxyMode) {
+        ProxySettingsScreen(state, actions) { showProxy = false }
+        return
+    }
     var showLog by rememberSaveable { mutableStateOf(false) }
     if (showLog) {
         ConnectionLogScreen(context.warped.log) { showLog = false }
@@ -114,7 +119,7 @@ internal fun ColumnScope.Settings(
     LazyColumn(Modifier.weight(1f)) {
         item {
             Section(R.string.network)
-            ConnectionMode(state, actions)
+            ConnectionMode(state, actions) { showProxy = true }
             TestUrlSetting(state, actions)
             if (!settings.proxyMode)
                 ToggleRow(

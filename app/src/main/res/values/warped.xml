@@ -152,11 +152,7 @@
     <string name="warped_warp_channel" translatable="false">WARP 1.1.1.1</string>
     <string name="warped_connection_mode">Connection mode</string>
     <string name="warped_vpn_mode">VPN</string>
-    <string name="warped_socks_mode">Proxy (SOCKS5)</string>
-    <string name="warped_socks_port">Proxy port</string>
     <string name="warped_socks_address">SOCKS5 address</string>
-    <string name="warped_socks_endpoint">127.0.0.1:%1$d</string>
-    <string name="warped_socks_help">Use this address in the other app. If it runs as a VPN, exclude Warped from its routing. Other apps on this device can use the proxy without a password.</string>
     <string name="warped_socks_range">Enter a port from 1024 to 65535.</string>
     <string name="warped_socks_bind_failed">Couldn’t open the proxy port. Choose a different port.</string>
     <string name="warped_socks_busy">Disconnect the tunnel to change the mode or port.</string>
@@ -167,4 +163,26 @@
     <string name="warped_test_url_invalid">Check the HTTPS URL.</string>
     <string name="warped_test_google" translatable="false">Google</string>
     <string name="warped_test_cloudflare" translatable="false">Cloudflare</string>
+    <string name="warped_local_proxies">Local proxies</string>
+    <string name="warped_proxy_settings">Proxy settings</string>
+    <string name="warped_socks_mode">Proxy</string>
+    <string name="warped_socks5">SOCKS5</string>
+    <string name="warped_socks4">Allow SOCKS4</string>
+    <string name="warped_socks4_info">SOCKS4 uses the SOCKS5 port and is available only without a username and password.</string>
+    <string name="warped_http_proxy">HTTP proxy</string>
+    <string name="warped_http_address">HTTP proxy address</string>
+    <string name="warped_credentials">Credentials</string>
+    <string name="warped_require_login">Require a username and password</string>
+    <string name="warped_username">Username</string>
+    <string name="warped_password">Password</string>
+    <string name="warped_show_password">Show password</string>
+    <string name="warped_hide_password">Hide password</string>
+    <string name="warped_shared_login">SOCKS5 and HTTP use the same username and password.</string>
+    <string name="warped_socks_help">Enter the proxy address in the app you want to use. If it runs as a VPN, exclude Warped from its routing.</string>
+    <string name="warped_proxy_enable_one">Enable at least one proxy.</string>
+    <string name="warped_proxy_distinct_ports">Use different ports for SOCKS5 and HTTP.</string>
+    <string name="warped_proxy_login_missing">Enter a username and password.</string>
+    <string name="warped_proxy_login_colon">The username can’t contain a colon.</string>
+    <string name="warped_proxy_login_length">The username and password can each be up to 255 bytes.</string>
+    <string name="warped_proxy_settings_busy">Disconnect the tunnel to change proxy settings.</string>
 </resources>

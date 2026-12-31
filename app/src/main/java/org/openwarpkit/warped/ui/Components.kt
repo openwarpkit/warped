@@ -329,6 +329,8 @@ internal fun SensitiveField(
     @StringRes label: Int,
     input: TextFieldState,
     modifier: Modifier = Modifier,
+    @StringRes showLabel: Int = R.string.toggle_sensitive_data_visibility,
+    @StringRes hideLabel: Int = R.string.toggle_sensitive_data_visibility,
     enabled: Boolean = true,
     @StringRes error: Int? = null,
 ) {
@@ -347,7 +349,7 @@ internal fun SensitiveField(
                 Icon(
                     imageVector =
                         if (reveal) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                    contentDescription = stringResource(R.string.toggle_sensitive_data_visibility),
+                    contentDescription = stringResource(if (reveal) hideLabel else showLabel),
                 )
             }
         },
