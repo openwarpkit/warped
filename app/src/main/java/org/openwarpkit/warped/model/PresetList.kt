@@ -26,8 +26,8 @@ private constructor(val file: String, private val normalize: (String) -> String?
         return values.toList()
     }
 
-    fun replace(text: String?) {
-        val next = text?.let(::parse)
+    fun replace(text: String) {
+        val next = parse(text)
         if (updated != next) updated = next
     }
 

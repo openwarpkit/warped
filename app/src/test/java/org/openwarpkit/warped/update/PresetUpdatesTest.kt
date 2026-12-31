@@ -100,19 +100,58 @@ class PresetUpdatesTest {
     }
 
     @Test
-    fun unavailableSourcesUseTheBuildSnapshotAndLeaveOtherListsAlone() = runBlocking {
-        val first = PresetList.domains()
-        val second = PresetList.signatures()
-        first.replace(domains)
-        second.replace(signatures)
-        val cached = PresetResponse(domains, "old")
-        assertNull(first.refresh(cached) { _, _ -> throw IOException() })
-        val packaged =
-            javaClass.getResourceAsStream("/warped-domains.txt")!!.bufferedReader().use {
-                first.parse(it.readText())
-            }
-        assertTrue(first.choose("") in packaged)
-        assertEquals("<b 0x02>", second.choose("<b 0x01>"))
+    fun bothListsAreRestoredBeforeNetworkAndSurviveInvalidResponses() = runBlocking {
+        val saved =
+            mapOf("domains.txt" to domains, "domains.txt.etag" to "old", "i1.txt" to signatures)
+        val hosts = PresetList.domains()
+        val packets = PresetList.signatures()
+        val hostCache = hosts.restore(saved)
+        val packetCache = packets.restore(saved)
+        assertEquals(PresetResponse(domains, "old"), hostCache)
+        assertEquals(PresetResponse(signatures, null), packetCache)
+        assertEquals("one.example", hosts.choose("two.example"))
+        assertEquals("<b 0x01>", packets.choose("<b 0x02>"))
+        assertNull(hosts.refresh(hostCache) { _, _ -> throw IOException() })
+        assertNull(
+            packets.refresh(packetCache) { _, validator ->
+                assertNull(validator)
+                PresetResponse("<html>", "bad")
+            },
+        )
+        assertEquals("two.example", hosts.choose("one.example"))
+        assertEquals("<b 0x02>", packets.choose("<b 0x01>"))
+    }
+
+    @Test
+    fun onlyMissingOrInvalidLocalDataUsesBuiltInList() = runBlocking {
+        val saved = mapOf("i1.txt" to signatures, "domains.txt.etag" to "orphan")
+        val packets = PresetList.signatures()
+        assertNotNull(packets.restore(saved))
+        for (entry in listOf(null, "invalid", 42)) {
+            val hosts = PresetList.domains()
+            val cached = hosts.restore(saved + ("domains.txt" to entry))
+            assertNull(cached)
+            assertNull(
+                hosts.refresh(cached) { _, validator ->
+                    assertNull(validator)
+                    throw IOException()
+                },
+            )
+            val packaged =
+                javaClass.getResourceAsStream("/warped-domains.txt")!!.bufferedReader().use {
+                    hosts.parse(it.readText())
+                }
+            assertTrue(hosts.choose("") in packaged)
+            assertEquals("<b 0x01>", packets.choose("<b 0x02>"))
+        }
+    }
+
+    @Test
+    fun invalidValidatorDoesNotDiscardValidSavedText() {
+        val hosts = PresetList.domains()
+        val saved = mapOf("domains.txt" to domains, "domains.txt.etag" to "bad\nheader")
+        assertEquals(PresetResponse(domains, null), hosts.restore(saved))
+        assertEquals("one.example", hosts.choose("two.example"))
     }
 
     @Test

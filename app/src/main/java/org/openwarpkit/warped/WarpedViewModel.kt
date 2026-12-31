@@ -31,7 +31,7 @@ import org.openwarpkit.warped.storage.WarpData
 import org.openwarpkit.warped.storage.WarpRepository
 import org.openwarpkit.warped.ui.control
 import org.openwarpkit.warped.ui.isRunning
-import org.openwarpkit.warped.update.refreshPresets
+import org.openwarpkit.warped.update.startPresetUpdates
 import org.openwarpkit.warped.vpn.EntryException
 import org.openwarpkit.warped.vpn.WarpVpnService
 import org.openwarpkit.warped.vpn.messageId
@@ -121,8 +121,6 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
     private var requests = 0
 
     init {
-        if (!BuildConfig.DEBUG)
-            viewModelScope.launch(Dispatchers.IO) { refreshPresets(application) }
         viewModelScope.launch {
             application.status.collect { status ->
                 ui.update {
@@ -142,6 +140,7 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
         }
         viewModelScope.launch { repo.data.filterNotNull().collect(::display) }
         operation(R.string.warped_load_failed, clearPrevious = false) {
+            withContext(Dispatchers.IO) { startPresetUpdates(application, viewModelScope) }
             val settings = repo.startupSettings {
                 val supported = withContext(Dispatchers.IO) { AetherEngine.supportsManualNoise() }
                 ui.update { it.copy(manualAvailable = supported) }
