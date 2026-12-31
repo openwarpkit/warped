@@ -67,14 +67,12 @@ _На скриншотах показаны демонстрационные д�
 
 Скачайте APK из [последнего релиза](https://github.com/openwarpkit/warped/releases/latest). Если не знаете архитектуру устройства, выберите `universal`.
 
-| Файл · [v0.2](https://github.com/openwarpkit/warped/releases/tag/v0.2) | Для каких устройств |
+| Файл | Для каких устройств |
 | --- | --- |
-| [`universal`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_universal.apk) | Все поддерживаемые устройства |
-| [`arm64-v8a`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_arm64-v8a.apk) | Большинство современных телефонов и планшетов |
-| [`armeabi-v7a`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_armeabi-v7a.apk) | Устройства с 32-битным процессором ARM |
-| [`x86_64`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_x86_64.apk) | Устройства и эмуляторы на x86_64 |
-
-[SHA256SUMS](https://github.com/openwarpkit/warped/releases/download/v0.2/SHA256SUMS) · [THIRD_PARTY_NOTICES.md](https://github.com/openwarpkit/warped/releases/download/v0.2/THIRD_PARTY_NOTICES.md)
+| `universal` | Все поддерживаемые устройства |
+| `arm64-v8a` | Большинство современных телефонов и планшетов |
+| `armeabi-v7a` | Устройства с 32-битным процессором ARM |
+| `x86_64` | Устройства и эмуляторы на x86_64 |
 
 - Минимальная версия · Android 10 (API 29)
 - Целевая версия · Android 17 (API 37)

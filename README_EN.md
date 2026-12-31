@@ -67,14 +67,12 @@ _The screenshots use sample data._
 
 Download an APK from the [latest release](https://github.com/openwarpkit/warped/releases/latest). If you’re unsure which architecture your device uses, choose `universal`.
 
-| File · [v0.2](https://github.com/openwarpkit/warped/releases/tag/v0.2) | Devices |
+| File | Devices |
 | --- | --- |
-| [`universal`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_universal.apk) | All supported devices |
-| [`arm64-v8a`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_arm64-v8a.apk) | Most recent phones and tablets |
-| [`armeabi-v7a`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_armeabi-v7a.apk) | 32-bit ARM devices |
-| [`x86_64`](https://github.com/openwarpkit/warped/releases/download/v0.2/warped_0.2_x86_64.apk) | x86_64 devices and emulators |
-
-[SHA256SUMS](https://github.com/openwarpkit/warped/releases/download/v0.2/SHA256SUMS) · [THIRD_PARTY_NOTICES.md](https://github.com/openwarpkit/warped/releases/download/v0.2/THIRD_PARTY_NOTICES.md)
+| `universal` | All supported devices |
+| `arm64-v8a` | Most recent phones and tablets |
+| `armeabi-v7a` | 32-bit ARM devices |
+| `x86_64` | x86_64 devices and emulators |
 
 - Minimum version · Android 10 (API 29)
 - Target version · Android 17 (API 37)

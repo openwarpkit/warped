@@ -99,7 +99,7 @@ class AndroidReleaseTest(unittest.TestCase):
         self.assertEqual(width, height)
         self.assertEqual((depth, color), (8, 6))
 
-    def test_bilingual_readmes_link_real_images_and_all_apks(self):
+    def test_bilingual_readmes_link_real_images_and_latest_release(self):
         for file, locale in (("README.md", "ru"), ("README_EN.md", "en")):
             body = (release.ROOT / file).read_text("utf-8")
             paths = set(re.findall(r'(?:src|srcset)="([^"]+\.png)"', body))
@@ -110,9 +110,12 @@ class AndroidReleaseTest(unittest.TestCase):
             for theme in ("light", "dark"):
                 self.assertGreaterEqual(sum(p.startswith(f"docs/screenshots/{locale}/{theme}/")
                                             for p in paths), 6)
-            for abi in (*release.ABIS, "universal"):
-                self.assertIn(f"_{abi}.apk", body)
-            self.assertIn("SHA256SUMS", body)
+            section = "Установка" if locale == "ru" else "Installation"
+            install = body.split(f"## {section}\n", 1)[1].split("\n## ", 1)[0]
+            self.assertIn(f"]({release.REPO}/releases/latest)", install)
+            self.assertNotRegex(body, r"/releases/(?:tag|download)/")
+            rows = re.findall(r"^\| `([a-z0-9_-]+)` \| [^|\n]+ \|$", install, re.M)
+            self.assertCountEqual(rows, (*release.ABIS, "universal"))
 
 
 if __name__ == "__main__":
