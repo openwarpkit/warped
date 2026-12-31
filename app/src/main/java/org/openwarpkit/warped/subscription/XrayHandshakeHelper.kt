@@ -7,6 +7,9 @@ import java.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -87,15 +90,7 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
             return withContext(Dispatchers.IO) {
                 mutex.withLock {
                     currentCoroutineContext().ensureActive()
-                    active
-                        ?.takeIf { it.stopPending }
-                        ?.let { previous ->
-                            if (previous.owner.running()) previous.owner.stopLocked(previous)
-                            else active = null
-                        }
-                    if (active != null || running()) {
-                        throw SubscriptionException(SubscriptionError.ALREADY_RUNNING)
-                    }
+                    requireIdle()
                     val selected = outbound()
                     val port =
                         call("getFreePorts", buildJsonObject { put("count", 1) })
@@ -134,6 +129,17 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
         }
     }
 
+    private fun requireIdle() {
+        active
+            ?.takeIf { it.stopPending }
+            ?.let { previous ->
+                if (previous.owner.running()) previous.owner.stopLocked(previous) else active = null
+            }
+        if (active != null || running()) {
+            throw SubscriptionException(SubscriptionError.ALREADY_RUNNING)
+        }
+    }
+
     override suspend fun stop() = release(null)
 
     internal suspend fun measure(servers: List<SubscriptionServer>): List<Int?> =
@@ -142,22 +148,16 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
     internal suspend fun measure(
         servers: List<SubscriptionServer>,
         upstreamPort: Int?,
+        probe: suspend (Int, String, String) -> Int? = ::proxyGetDelay,
     ): List<Int?> =
         withContext(Dispatchers.IO) {
             require(servers.size in 1..XRAY_PROBE_BATCH_SIZE)
             mutex.withLock {
                 currentCoroutineContext().ensureActive()
-                if (active != null || running()) {
-                    throw SubscriptionException(SubscriptionError.ALREADY_RUNNING)
-                }
+                requireIdle()
                 val configs = servers.mapIndexedNotNull { index, server ->
                     try {
-                        index to
-                            buildJsonObject {
-                                putJsonArray("outbounds") {
-                                    addRoute(outbound(server), upstreamPort, false)
-                                }
-                            }
+                        index to outbound(server)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
@@ -166,34 +166,75 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
                 }
                 val delays = MutableList<Int?>(servers.size) { null }
                 if (configs.isEmpty()) return@withLock delays
+                val ports =
+                    call("getFreePorts", buildJsonObject { put("count", configs.size) })
+                        .getValue("ports")
+                        .jsonArray
+                        .map { it.jsonPrimitive.int }
+                check(ports.size == configs.size && ports.toSet().size == ports.size)
+                check(ports.all { it in 1..65535 && it != upstreamPort })
+                val user = token()
+                val password = token()
+                val config =
+                    probeConfig(configs.map { it.second }, ports, user, password, upstreamPort)
                 currentCoroutineContext().ensureActive()
-                val reply =
-                    call(
-                        "pingBatch",
-                        buildJsonObject {
-                            put("timeout", 5)
-                            put("url", "https://cp.cloudflare.com/")
-                            putJsonArray("configs") {
-                                configs.forEach { (_, config) ->
-                                    add(buildJsonObject { put("xrayJson", config.toString()) })
+                val session = Session(this@XrayHandshakeHelper)
+                active = session
+                try {
+                    call("runXray", buildJsonObject { put("xrayJson", config.toString()) })
+                    check(running())
+                    val samples = coroutineScope {
+                        ports
+                            .map { port ->
+                                async {
+                                    currentCoroutineContext().ensureActive()
+                                    probe(port, user, password)
                                 }
                             }
-                        },
-                    )
-                currentCoroutineContext().ensureActive()
-                val results = reply.getValue("results").jsonArray
-                if (results.size != configs.size)
-                    throw SubscriptionException(SubscriptionError.ENGINE_FAILED)
-                results.forEachIndexed { index, result ->
-                    val item = result.jsonObject
-                    if (item["success"]?.jsonPrimitive?.booleanOrNull == true) {
-                        delays[configs[index].first] =
-                            item["delay"]?.jsonPrimitive?.int?.takeIf { it in 0..9999 }
+                            .awaitAll()
                     }
+                    samples.forEachIndexed { index, delay ->
+                        delays[configs[index].first] = delay?.takeIf { it in 0..PING_TIMEOUT_MS }
+                    }
+                    delays
+                } finally {
+                    stopLocked(session)
                 }
-                delays
             }
         }
+
+    private fun probeConfig(
+        servers: List<JsonObject>,
+        ports: List<Int>,
+        user: String,
+        password: String,
+        upstreamPort: Int?,
+    ) = buildJsonObject {
+        putJsonObject("log") { put("logLevel", "none") }
+        putJsonArray("inbounds") {
+            ports.forEachIndexed { i, port ->
+                add(socksInbound(port, user, password, false, "ping-$i"))
+            }
+        }
+        putJsonArray("outbounds") {
+            add(buildJsonObject { put("protocol", "blackhole") })
+            servers.forEachIndexed { i, node ->
+                addRoute(node, upstreamPort, false, "out-$i", "via-$i")
+            }
+        }
+        putJsonObject("routing") {
+            putJsonArray("rules") {
+                ports.indices.forEach { i ->
+                    add(
+                        buildJsonObject {
+                            putJsonArray("inboundTag") { add("ping-$i") }
+                            put("outboundTag", "out-$i")
+                        },
+                    )
+                }
+            }
+        }
+    }
 
     private suspend fun release(session: Session?) =
         withContext(NonCancellable + Dispatchers.IO) {
@@ -353,27 +394,33 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
         }
     }
 
-    private fun JsonArrayBuilder.addRoute(node: JsonObject, upstreamPort: Int?, udp: Boolean) {
+    private fun JsonArrayBuilder.addRoute(
+        node: JsonObject,
+        upstreamPort: Int?,
+        udp: Boolean,
+        tag: String? = if (udp || upstreamPort != null) "warp" else null,
+        entryTag: String = "entry",
+    ) {
         if (upstreamPort == null) {
-            add(if (udp) JsonObject(node + ("tag" to JsonPrimitive("warp"))) else node)
+            add(if (tag != null) JsonObject(node + ("tag" to JsonPrimitive(tag))) else node)
             return
         }
         require(upstreamPort in 1..65535)
         val stream = node["streamSettings"]?.jsonObject.orEmpty()
         val sockopt = buildJsonObject {
-            put("dialerProxy", "entry")
+            put("dialerProxy", entryTag)
             put("domainStrategy", "AsIs")
         }
         add(
             buildJsonObject {
                 node.forEach { (key, value) -> if (key != "streamSettings") put(key, value) }
                 put("streamSettings", JsonObject(stream + ("sockopt" to sockopt)))
-                put("tag", "warp")
+                put("tag", checkNotNull(tag))
             },
         )
         add(
             buildJsonObject {
-                put("tag", "entry")
+                put("tag", entryTag)
                 put("protocol", "socks")
                 putJsonObject("settings") {
                     put("address", "127.0.0.1")
@@ -381,6 +428,32 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
                 }
             },
         )
+    }
+
+    private fun socksInbound(
+        port: Int,
+        user: String,
+        password: String,
+        udp: Boolean,
+        tag: String? = null,
+    ) = buildJsonObject {
+        if (tag != null) put("tag", tag)
+        put("listen", "127.0.0.1")
+        put("port", port)
+        put("protocol", "socks")
+        putJsonObject("settings") {
+            put("auth", "password")
+            put("udp", udp)
+            if (udp) put("ip", "127.0.0.1")
+            putJsonArray("users") {
+                add(
+                    buildJsonObject {
+                        put("user", user)
+                        put("pass", password)
+                    },
+                )
+            }
+        }
     }
 
     private fun config(
@@ -392,28 +465,7 @@ internal constructor(override val udpHandoff: Boolean, private val invoke: (Stri
         udp: Boolean,
     ): JsonObject = buildJsonObject {
         putJsonObject("log") { put("logLevel", "none") }
-        putJsonArray("inbounds") {
-            add(
-                buildJsonObject {
-                    put("listen", "127.0.0.1")
-                    put("port", port)
-                    put("protocol", "socks")
-                    putJsonObject("settings") {
-                        put("auth", "password")
-                        put("udp", udp)
-                        if (udp) put("ip", "127.0.0.1")
-                        putJsonArray("users") {
-                            add(
-                                buildJsonObject {
-                                    put("user", user)
-                                    put("pass", password)
-                                },
-                            )
-                        }
-                    }
-                },
-            )
-        }
+        putJsonArray("inbounds") { add(socksInbound(port, user, password, udp)) }
         if (udp) {
             putJsonArray("outbounds") {
                 addRoute(outbound, upstreamPort, true)

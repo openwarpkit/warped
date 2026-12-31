@@ -1,5 +1,6 @@
 package org.openwarpkit.warped.subscription
 
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -12,119 +13,146 @@ class ServerCheckTest {
             checkNotNull(ShareLink.parse("trojan://example@node$i.example.org:443#Node$i"))
         }
 
-    @Test
-    fun measurementsUseOnlyCheckedOutboundsAndKeepOrder() = runBlocking {
+    private class ProbeCore {
+        var running = false
+        lateinit var config: JsonObject
         val helper = XrayHandshakeHelper { request ->
-            val json = Json.parseToJsonElement(request).jsonObject
-            val payload = json.getValue("payload").jsonObject
+            val message = Json.parseToJsonElement(request).jsonObject
+            val payload = message.getValue("payload").jsonObject
             val data =
-                when (json.getValue("method").jsonPrimitive.content) {
-                    "getXrayState" -> """{"running":false}"""
+                when (message.getValue("method").jsonPrimitive.content) {
+                    "getXrayState" -> """{"running":$running}"""
                     "convertShareLinksToXrayJson" ->
                         """{"outbounds":[{"protocol":"trojan","settings":{"port":443}}]}"""
-                    "pingBatch" -> {
-                        assertEquals(
-                            "https://cp.cloudflare.com/",
-                            payload.getValue("url").jsonPrimitive.content,
-                        )
-                        assertEquals(5, payload.getValue("timeout").jsonPrimitive.int)
-                        val configs = payload.getValue("configs").jsonArray
-                        assertEquals(3, configs.size)
-                        for ((i, config) in configs.withIndex()) {
-                            val root =
-                                Json.parseToJsonElement(
-                                        config.jsonObject
-                                            .getValue("xrayJson")
-                                            .jsonPrimitive
-                                            .content,
-                                    )
-                                    .jsonObject
-                            assertEquals(setOf("outbounds"), root.keys)
-                            val target =
-                                root
-                                    .getValue("outbounds")
-                                    .jsonArray
-                                    .single()
-                                    .jsonObject
-                                    .getValue("settings")
-                                    .jsonObject
-                            assertEquals(
-                                "node$i.example.org",
-                                target.getValue("address").jsonPrimitive.content,
-                            )
-                        }
-                        """{"results":[{"success":true,"delay":0},{"success":false,"delay":11000},{"success":true,"delay":319}]}"""
+                    "getFreePorts" -> {
+                        val count = payload.getValue("count").jsonPrimitive.int
+                        """{"ports":${List(count) { 23000 + it }}}"""
                     }
-                    else -> error("UNEXPECTED_METHOD")
+                    "runXray" -> {
+                        config =
+                            Json.parseToJsonElement(
+                                    payload.getValue("xrayJson").jsonPrimitive.content,
+                                )
+                                .jsonObject
+                        running = true
+                        "{}"
+                    }
+                    "stopXray" -> {
+                        running = false
+                        "{}"
+                    }
+                    else -> error("Unexpected method")
                 }
             """{"success":true,"data":$data}"""
         }
+    }
+
+    @Test
+    fun measurementsUseOnlyCheckedOutboundsAndKeepOrder() = runBlocking {
+        val core = ProbeCore()
         val input = listOf(nodes[0], nodes[1].copy(id = "stale"), nodes[1], nodes[2])
-        assertEquals(listOf(0, null, null, 319), helper.measure(input))
+        val values =
+            core.helper.measure(input, null) { port, user, password ->
+                assertTrue(core.running)
+                assertTrue(user.isNotBlank() && password.isNotBlank())
+                listOf(0, null, 319)[port - 23000]
+            }
+        assertEquals(listOf(0, null, null, 319), values)
+        assertFalse(core.running)
+        val ports = core.config.getValue("inbounds").jsonArray
+        val targets = core.config.getValue("outbounds").jsonArray
+        val rules = core.config.getValue("routing").jsonObject.getValue("rules").jsonArray
+        assertEquals(3, ports.size)
+        assertEquals(3, rules.size)
+        assertEquals(
+            "blackhole",
+            targets.first().jsonObject.getValue("protocol").jsonPrimitive.content,
+        )
+        for ((index, inbound) in ports.withIndex()) {
+            val listener = inbound.jsonObject
+            val rule = rules[index].jsonObject
+            assertEquals("127.0.0.1", listener.getValue("listen").jsonPrimitive.content)
+            assertEquals(
+                "password",
+                listener.getValue("settings").jsonObject.getValue("auth").jsonPrimitive.content,
+            )
+            assertEquals(listener["tag"], rule.getValue("inboundTag").jsonArray.single())
+            val target = targets[index + 1].jsonObject
+            assertEquals(target["tag"], rule["outboundTag"])
+            assertEquals(
+                "node$index.example.org",
+                target.getValue("settings").jsonObject.getValue("address").jsonPrimitive.content,
+            )
+        }
     }
 
     @Test
     fun everyProbeUsesTheSelectedEntryWithoutAddingDirectFallback() = runBlocking {
-        val helper = XrayHandshakeHelper { request ->
-            val command = Json.parseToJsonElement(request).jsonObject
-            val data =
-                when (command.getValue("method").jsonPrimitive.content) {
-                    "getXrayState" -> """{"running":false}"""
-                    "convertShareLinksToXrayJson" ->
-                        """{"outbounds":[{"protocol":"trojan","settings":{"port":443}}]}"""
-                    "pingBatch" -> {
-                        val configs =
-                            command.getValue("payload").jsonObject.getValue("configs").jsonArray
-                        assertEquals(2, configs.size)
-                        for (config in configs) {
-                            val routes =
-                                Json.parseToJsonElement(
-                                        config.jsonObject
-                                            .getValue("xrayJson")
-                                            .jsonPrimitive
-                                            .content,
-                                    )
-                                    .jsonObject
-                                    .getValue("outbounds")
-                                    .jsonArray
-                            assertEquals(
-                                listOf("trojan", "socks"),
-                                routes.map {
-                                    it.jsonObject.getValue("protocol").jsonPrimitive.content
-                                },
-                            )
-                            assertEquals(
-                                "entry",
-                                routes
-                                    .first()
-                                    .jsonObject
-                                    .getValue("streamSettings")
-                                    .jsonObject
-                                    .getValue("sockopt")
-                                    .jsonObject
-                                    .getValue("dialerProxy")
-                                    .jsonPrimitive
-                                    .content,
-                            )
-                            val socks = routes.last().jsonObject
-                            assertEquals("entry", socks.getValue("tag").jsonPrimitive.content)
-                            assertEquals(
-                                25361,
-                                socks
-                                    .getValue("settings")
-                                    .jsonObject
-                                    .getValue("port")
-                                    .jsonPrimitive
-                                    .int,
-                            )
-                        }
-                        """{"results":[{"success":true,"delay":25},{"success":false}]}"""
-                    }
-                    else -> error("Unexpected call")
-                }
-            """{"success":true,"data":$data}"""
+        val core = ProbeCore()
+        assertEquals(
+            listOf(25, null),
+            core.helper.measure(nodes.take(2), 25361) { port, _, _ ->
+                if (port == 23000) 25 else null
+            },
+        )
+        val routes = core.config.getValue("outbounds").jsonArray
+        assertEquals(
+            listOf("blackhole", "trojan", "socks", "trojan", "socks"),
+            routes.map { it.jsonObject.getValue("protocol").jsonPrimitive.content },
+        )
+        for ((target, entry) in routes.drop(1).chunked(2)) {
+            val sockopt =
+                target.jsonObject
+                    .getValue("streamSettings")
+                    .jsonObject
+                    .getValue("sockopt")
+                    .jsonObject
+            assertEquals(entry.jsonObject.getValue("tag"), sockopt.getValue("dialerProxy"))
+            assertEquals(
+                25361,
+                entry.jsonObject.getValue("settings").jsonObject.getValue("port").jsonPrimitive.int,
+            )
         }
-        assertEquals(listOf(25, null), helper.measure(nodes.take(2), 25361))
+    }
+
+    @Test
+    fun keepAliveSendsTwoGetsOnOneStreamAndKeepsTheFasterValidResponse() {
+        val reply = "HTTP/1.1 204 No Content\r\nConnection: keep-alive\r\n\r\n"
+        for ((first, second) in listOf(90 to 8, 12 to 25)) {
+            val timings = listOf(first, first + 1, first + 1 + second).iterator()
+            val out = ByteArrayOutputStream()
+            val result =
+                bestGetDelay(reply.repeat(2).byteInputStream(), out, 0L) {
+                    timings.next() * 1_000_000L
+                }
+            assertEquals(minOf(first, second), result)
+            assertEquals(
+                "GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nConnection: keep-alive\r\n\r\n"
+                    .repeat(2),
+                out.toString("UTF-8"),
+            )
+        }
+        assertEquals(7000, PING_TIMEOUT_MS)
+        for (invalid in listOf("", "HTTP/1.1 200 OK\r\n\r\n", "HTTP/1.1 302 Found\r\n\r\n")) {
+            assertThrows(IllegalStateException::class.java) {
+                bestGetDelay((reply + invalid).byteInputStream(), ByteArrayOutputStream(), 0L)
+            }
+        }
+    }
+
+    @Test
+    fun cancellingAProbeStopsOnlyItsTemporaryCore() = runBlocking {
+        val core = ProbeCore()
+        val ready = CompletableDeferred<Unit>()
+        val task = launch {
+            core.helper.measure(nodes.take(2), null) { _, _, _ ->
+                ready.complete(Unit)
+                awaitCancellation()
+            }
+        }
+        withTimeout(3000) { ready.await() }
+        task.cancelAndJoin()
+        assertFalse(core.running)
     }
 
     @Test
