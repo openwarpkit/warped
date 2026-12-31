@@ -151,7 +151,17 @@ data class WarpSettings(
     val splitMode: SplitMode = if (excludedApps.isEmpty()) SplitMode.OFF else SplitMode.BYPASS,
     val psiphonRegions: Set<String> = emptySet(),
     val psiphonEntries: Map<String, String> = emptyMap(),
-)
+    val proxyMode: Boolean = false,
+    val proxyPort: Int = 1080,
+) {
+    init {
+        require(proxyPort in PROXY_PORTS && !(proxyMode && killSwitch))
+    }
+
+    companion object {
+        val PROXY_PORTS = 1024..65535
+    }
+}
 
 data class AppEntry(val packageName: String, val label: String)
 

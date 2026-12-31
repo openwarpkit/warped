@@ -52,7 +52,17 @@ open class WarpedApplication : Application() {
     private val current = MutableStateFlow(VpnStatus())
     val status = current.asStateFlow()
     val error = MutableStateFlow<Int?>(null)
-    @Volatile internal var serviceRunning = false
+    @Volatile private var services = 0
+    internal val serviceRunning
+        get() = services > 0
+
+    internal fun serviceStarted() {
+        services++
+    }
+
+    internal fun serviceStopped() {
+        services--
+    }
 
     fun report(next: VpnStatus) {
         current.publish(next, { WarpTile.refresh(this) }, { WarpWidget.refresh(this) })

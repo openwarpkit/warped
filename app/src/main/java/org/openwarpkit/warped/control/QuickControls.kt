@@ -41,6 +41,9 @@ internal fun Context.hasVpnConsent(): Boolean =
         false
     }
 
+private fun Context.hasTunnelAccess(): Boolean =
+    warped.repository.data.value?.settings?.proxyMode == true || hasVpnConsent()
+
 internal sealed interface QuickAction {
     data object Open : QuickAction
 
@@ -89,7 +92,7 @@ class BootReceiver : BroadcastReceiver() {
         context.warped.scope.launch {
             try {
                 val current = context.readControls()?.settings ?: return@launch
-                if ((current.onBoot || current.killSwitch) && context.hasVpnConsent()) {
+                if ((current.onBoot || current.killSwitch) && context.hasTunnelAccess()) {
                     WarpVpnService.boot(context)
                 }
             } finally {
@@ -107,10 +110,10 @@ private fun Context.openActivity() =
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
 private fun Context.action() =
-    quickAction(hasVpnConsent(), warped.status.value.phase, warped.repository.data.value)
+    quickAction(hasTunnelAccess(), warped.status.value.phase, warped.repository.data.value)
 
 private suspend fun Context.toggleOrOpen(open: () -> Unit) {
-    if (!active && warped.repository.data.value == null && hasVpnConsent()) readControls()
+    if (!active && warped.repository.data.value == null) readControls()
     when (val target = action()) {
         QuickAction.Open -> open()
         is QuickAction.Connect -> WarpVpnService.connect(this, target.profileId)
@@ -150,8 +153,7 @@ class WarpWidget : AppWidgetProvider() {
         val toggle = intent.action == TOGGLE
         val coldUpdate =
             intent.action == AppWidgetManager.ACTION_APPWIDGET_UPDATE &&
-                context.warped.repository.data.value == null &&
-                context.hasVpnConsent()
+                context.warped.repository.data.value == null
         if (!toggle && !coldUpdate) {
             super.onReceive(context, intent)
             return
@@ -238,7 +240,7 @@ class WarpTile : TileService() {
     }
 
     private fun render(phase: Phase, profileLabel: TileLabel?) {
-        val enabled = phase.isRunning && hasVpnConsent()
+        val enabled = phase.isRunning && hasTunnelAccess()
         val profile = profileLabel?.takeIf { enabled }
         qsTile?.apply {
             state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE

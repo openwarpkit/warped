@@ -42,12 +42,17 @@ internal sealed interface Approval {
     data class Settings(val previous: WarpSettings, val value: WarpSettings) : Approval {
         val required: Boolean
             get() =
-                (!previous.killSwitch && value.killSwitch) ||
-                    (!previous.autoConnect && value.autoConnect) ||
-                    (!previous.onBoot && value.onBoot)
+                !value.proxyMode &&
+                    ((!previous.killSwitch && value.killSwitch) ||
+                        (!previous.autoConnect && value.autoConnect) ||
+                        (!previous.onBoot && value.onBoot) ||
+                        (previous.proxyMode && (value.autoConnect || value.onBoot)))
 
         fun applyTo(current: WarpSettings): WarpSettings =
             current.copy(
+                proxyMode =
+                    if (previous.proxyMode != value.proxyMode) value.proxyMode
+                    else current.proxyMode,
                 killSwitch =
                     if (previous.killSwitch != value.killSwitch) value.killSwitch
                     else current.killSwitch,
@@ -93,7 +98,7 @@ internal class VpnStartup {
         val first = cold.getAndSet(false)
         val monitor = settings.autoConnect || settings.killSwitch
         if (!monitor && !settings.onBoot) return
-        if (!hasConsent()) {
+        if (!settings.proxyMode && !hasConsent()) {
             if (first) error.compareAndSet(null, R.string.vpn_permission_required)
             return
         }
@@ -293,17 +298,27 @@ class WarpedViewModel(app: Application) : AndroidViewModel(app), WarpCommands {
 
     override fun saveSettings(settings: WarpSettings) = operation {
         val old = repo.read().settings
+        val modeChanged = settings.proxyMode != old.proxyMode
+        if (
+            (modeChanged || old.proxyPort != settings.proxyPort) &&
+                application.status.value.phase.isRunning
+        ) {
+            fail(R.string.warped_socks_busy)
+            return@operation
+        }
         repo.change { it.copy(settings = settings) }
+        if (modeChanged) WarpWidget.refresh(application)
         if (old.refreshSubscriptions != settings.refreshSubscriptions) {
             application.syncSubscriptions(R.string.warped_save_failed)
         }
         if (
             application.status.value.phase in setOf(Phase.IDLE, Phase.FAILED) &&
-                (settings.autoConnect != old.autoConnect ||
+                (modeChanged && settings.autoConnect ||
+                    settings.autoConnect != old.autoConnect ||
                     settings.killSwitch != old.killSwitch ||
                     settings.autoConnect &&
                         (settings.onWifi != old.onWifi || settings.onMobile != old.onMobile)) &&
-                application.hasVpnConsent()
+                (settings.proxyMode || application.hasVpnConsent())
         )
             WarpVpnService.apply(application)
     }

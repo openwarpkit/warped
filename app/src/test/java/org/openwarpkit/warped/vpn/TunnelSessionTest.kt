@@ -1,6 +1,8 @@
 package org.openwarpkit.warped.vpn
 
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.ArrayDeque
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TestTimeSource
@@ -61,6 +63,7 @@ class TunnelSessionTest {
         selected: WarpProfile = profile,
         source: SubscriptionServer? = server,
         transport: Transport = Transport.WIFI,
+        proxyPort: Int? = null,
         lookup: (suspend (Int) -> ExitLocation)? = null,
     ) : TunnelForwarder, HandshakeHelper {
         val states = ArrayDeque<EngineSnapshot>()
@@ -89,7 +92,16 @@ class TunnelSessionTest {
         private var polls = 0
         private var samples = 0
         private val done = CompletableDeferred<Unit>()
-        private val route = Route(selected, source, Uplink(7, transport), emptySet(), false, false)
+        private val route =
+            Route(
+                selected,
+                source,
+                Uplink(7, transport),
+                emptySet(),
+                false,
+                false,
+                proxyPort = proxyPort,
+            )
         private val engine = AetherEngine { request ->
             check(!forwarding)
             actions += "open"
@@ -117,7 +129,7 @@ class TunnelSessionTest {
         val session =
             TunnelSession(
                 route,
-                this,
+                if (proxyPort != null) null else this,
                 temp.root,
                 temp.root.absolutePath,
                 engine,
@@ -212,6 +224,29 @@ class TunnelSessionTest {
             }
             assertFalse(helperRunning)
             assertFalse(forwarding)
+        }
+    }
+
+    @Test
+    fun localProxyBindsTheConfiguredPortWithoutAttachingATun() = runBlocking {
+        val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        val lab = Lab(proxyPort = port)
+        lab.states.addAll(listOf(pending, handedOff.copy(uploaded = 15, downloaded = 23)))
+        lab.untilConnected()
+        assertEquals("127.0.0.1:$port", lab.requests.single().bind)
+        assertEquals(VpnStatus(profile.id, Phase.CONNECTED, 15L, 23L), lab.statuses.last())
+        assertFalse(lab.actions.any { it in listOf("forward", "detach", "block") })
+        assertEquals(listOf("stop", "release"), lab.actions.takeLast(2))
+    }
+
+    @Test
+    fun occupiedProxyPortNeverSelectsAnotherOrLeavesAHelperRunning() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { occupied ->
+            val lab = Lab(proxyPort = occupied.localPort)
+            val error = runCatching { lab.session.run() }.exceptionOrNull()
+            assertEquals(R.string.warped_socks_bind_failed, (error as TunnelFailure).stringId)
+            assertTrue(lab.requests.isEmpty())
+            assertFalse(lab.helperRunning)
         }
     }
 

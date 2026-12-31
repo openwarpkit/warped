@@ -150,4 +150,16 @@
     <string name="warped_source_service" translatable="false">GitHub</string>
     <string name="warped_author_channel" translatable="false">\@ллимоникс</string>
     <string name="warped_warp_channel" translatable="false">WARP 1.1.1.1</string>
+    <string name="warped_connection_mode">Connection mode</string>
+    <string name="warped_vpn_mode">VPN</string>
+    <string name="warped_socks_mode">Proxy (SOCKS5)</string>
+    <string name="warped_socks_port">Proxy port</string>
+    <string name="warped_socks_address">SOCKS5 address</string>
+    <string name="warped_socks_endpoint">127.0.0.1:%1$d</string>
+    <string name="warped_socks_help">Use this address in the other app. If it runs as a VPN, exclude Warped from its routing. Other apps on this device can use the proxy without a password.</string>
+    <string name="warped_socks_range">Enter a port from 1024 to 65535.</string>
+    <string name="warped_socks_bind_failed">Couldn’t open the proxy port. Choose a different port.</string>
+    <string name="warped_socks_busy">Disconnect the tunnel to change the mode or port.</string>
+    <string name="warped_socks_lockdown">To enable the proxy, first turn off the kill switch.</string>
+    <string name="warped_socks_running">Proxy started</string>
 </resources>

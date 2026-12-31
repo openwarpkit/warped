@@ -109,7 +109,9 @@ class MainActivity : ComponentActivity() {
     private fun requestVpn(action: Approval) {
         if (!model.beginApproval(action)) return
         launchSafely(model::denied) {
-            val request = VpnService.prepare(this)
+            val request =
+                if (action is Approval.Connect && model.state.value.settings.proxyMode) null
+                else VpnService.prepare(this)
             if (request == null) authorized() else consent.launch(request)
         }
     }

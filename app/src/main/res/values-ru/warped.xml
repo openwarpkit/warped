@@ -157,4 +157,16 @@
     <string name="warped_forum">Форум 4PDA</string>
     <string name="warped_report_issue">Сообщить о проблеме</string>
     <string name="warped_open_link_failed">Не удалось открыть ссылку. Проверьте, установлен ли браузер.</string>
+    <string name="warped_connection_mode">Режим подключения</string>
+    <string name="warped_vpn_mode">VPN</string>
+    <string name="warped_socks_mode">Прокси (SOCKS5)</string>
+    <string name="warped_socks_port">Порт прокси</string>
+    <string name="warped_socks_address">Адрес SOCKS5</string>
+    <string name="warped_socks_endpoint">127.0.0.1:%1$d</string>
+    <string name="warped_socks_help">Укажите этот адрес в другом приложении. Если оно работает как VPN, исключите Warped из его маршрутизации. Прокси доступен другим приложениям на этом устройстве без пароля.</string>
+    <string name="warped_socks_range">Укажите порт от 1024 до 65535.</string>
+    <string name="warped_socks_bind_failed">Не удалось открыть порт прокси. Выберите другой порт.</string>
+    <string name="warped_socks_busy">Чтобы сменить режим или порт, отключите туннель.</string>
+    <string name="warped_socks_lockdown">Чтобы включить прокси, сначала отключите блокировку трафика при обрыве.</string>
+    <string name="warped_socks_running">Прокси запущен</string>
 </resources>

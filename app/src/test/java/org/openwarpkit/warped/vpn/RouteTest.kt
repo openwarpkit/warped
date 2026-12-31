@@ -6,10 +6,12 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Phase
+import org.openwarpkit.warped.model.SplitMode
 import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.WarpSettings
 import org.openwarpkit.warped.storage.WarpData
@@ -55,6 +57,29 @@ class RouteTest {
         assertEquals(before.connectionKey(), moved.route(request, wifi).connectionKey())
         val edited = moved.save(alternate.copy(dns = "1.1.1.1"))
         assertNotEquals(before.connectionKey(), edited.route(request, wifi).connectionKey())
+    }
+
+    @Test
+    fun proxySettingsAreOptInAndIgnoreVpnAppFilters() {
+        val old = Json.decodeFromString<WarpSettings>("{}")
+        assertFalse(old.proxyMode)
+        assertEquals(1080, old.proxyPort)
+        val proxy =
+            old.copy(
+                proxyMode = true,
+                proxyPort = 10808,
+                splitMode = SplitMode.INCLUDE,
+                includedApps = setOf("browser"),
+            )
+        val route = data.copy(settings = proxy).route(Request.Default, wifi)
+        assertEquals(10808, route.proxyPort)
+        assertNull(route.includedApps)
+        assertTrue(route.excludedApps.isEmpty())
+        assertFalse(route.blockOutside)
+        assertNull(data.route(Request.Default, wifi).proxyPort)
+        assertThrows(IllegalArgumentException::class.java) { proxy.copy(killSwitch = true) }
+        assertThrows(IllegalArgumentException::class.java) { proxy.copy(proxyPort = 1023) }
+        assertThrows(IllegalArgumentException::class.java) { proxy.copy(proxyPort = 65536) }
     }
 
     @Test

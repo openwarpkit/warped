@@ -114,15 +114,17 @@ internal fun ColumnScope.Settings(
     LazyColumn(Modifier.weight(1f)) {
         item {
             Section(R.string.network)
-            ToggleRow(
-                title = R.string.lockdown,
-                value = settings.killSwitch,
-                subtitle = stringResource(R.string.warped_kill_switch_hint),
-                icon = Icons.Outlined.Lock,
-                enabled = !state.busy,
-            ) {
-                confirmKillSwitch = true
-            }
+            ConnectionMode(state, actions)
+            if (!settings.proxyMode)
+                ToggleRow(
+                    title = R.string.lockdown,
+                    value = settings.killSwitch,
+                    subtitle = stringResource(R.string.warped_kill_switch_hint),
+                    icon = Icons.Outlined.Lock,
+                    enabled = !state.busy,
+                ) {
+                    confirmKillSwitch = true
+                }
             LinkRow(
                 title = R.string.dns_settings,
                 icon = Icons.Outlined.Dns,
@@ -130,23 +132,25 @@ internal fun ColumnScope.Settings(
             ) {
                 if (state.profiles.size == 1) onDns(state.profiles.single()) else chooseDns = true
             }
-            LinkRow(
-                title = R.string.splt_tunneling,
-                subtitle =
-                    when {
-                        split.mode == SplitMode.OFF -> stringResource(R.string.all_apps_tunneled)
-                        split.mode == SplitMode.BYPASS && split.selected.isNotEmpty() ->
-                            pluralStringResource(
-                                R.plurals.apps_bypassed,
-                                split.selected.size,
-                                split.selected.size,
-                            )
-                        else -> stringResource(split.mode.label) + " · " + split.selected.size
-                    },
-                icon = Icons.Outlined.Apps,
-                enabled = !state.busy,
-                onClick = onApps,
-            )
+            if (!settings.proxyMode)
+                LinkRow(
+                    title = R.string.splt_tunneling,
+                    subtitle =
+                        when {
+                            split.mode == SplitMode.OFF ->
+                                stringResource(R.string.all_apps_tunneled)
+                            split.mode == SplitMode.BYPASS && split.selected.isNotEmpty() ->
+                                pluralStringResource(
+                                    R.plurals.apps_bypassed,
+                                    split.selected.size,
+                                    split.selected.size,
+                                )
+                            else -> stringResource(split.mode.label) + " · " + split.selected.size
+                        },
+                    icon = Icons.Outlined.Apps,
+                    enabled = !state.busy,
+                    onClick = onApps,
+                )
             LinkRow(
                 title = R.string.warped_log,
                 icon = Icons.AutoMirrored.Outlined.ReceiptLong,
@@ -154,13 +158,14 @@ internal fun ColumnScope.Settings(
             ) {
                 showLog = true
             }
-            LinkRow(title = R.string.vpn_settings, icon = Icons.Outlined.Settings) {
-                val vpn = Intent(AndroidSettings.ACTION_VPN_SETTINGS)
-                val settingsIntent =
-                    if (vpn.resolveActivity(context.packageManager) != null) vpn
-                    else Intent(AndroidSettings.ACTION_SETTINGS)
-                context.startActivity(settingsIntent)
-            }
+            if (!settings.proxyMode)
+                LinkRow(title = R.string.vpn_settings, icon = Icons.Outlined.Settings) {
+                    val vpn = Intent(AndroidSettings.ACTION_VPN_SETTINGS)
+                    val settingsIntent =
+                        if (vpn.resolveActivity(context.packageManager) != null) vpn
+                        else Intent(AndroidSettings.ACTION_SETTINGS)
+                    context.startActivity(settingsIntent)
+                }
         }
         item {
             Section(R.string.appearance)

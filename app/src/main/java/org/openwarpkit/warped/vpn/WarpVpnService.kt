@@ -4,7 +4,9 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
@@ -13,6 +15,7 @@ import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
+import android.os.IBinder
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -46,14 +49,96 @@ import org.openwarpkit.warped.model.WarpProfile
 import org.openwarpkit.warped.model.dnsAddresses
 import org.openwarpkit.warped.warped
 
+private const val CHANNEL = "warped.vpn"
+private const val CONNECT = "org.openwarpkit.warped.CONNECT"
+private const val DISCONNECT = "org.openwarpkit.warped.DISCONNECT"
+private const val APPLY = "org.openwarpkit.warped.APPLY"
+private const val RESTORE = "org.openwarpkit.warped.RESTORE"
+private const val BOOT = "org.openwarpkit.warped.BOOT"
+private const val ID = "profileId"
+
 class WarpVpnService : VpnService() {
+    private val controller by lazy { TunnelController(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        controller.onCreate()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) =
+        controller.onStartCommand(intent, flags, startId)
+
+    override fun onRevoke() = controller.onRevoke()
+
+    override fun onDestroy() {
+        controller.onDestroy()
+        super.onDestroy()
+    }
+
+    companion object {
+        private fun intent(context: Context, action: String): Intent {
+            val proxy = context.warped.repository.data.value?.settings?.proxyMode == true
+            val type = if (proxy) WarpProxyService::class.java else WarpVpnService::class.java
+            return Intent(context, type).setAction(action)
+        }
+
+        fun connect(context: Context, id: String? = null) =
+            send(context, intent(context, CONNECT).putExtra(ID, id))
+
+        fun disconnect(context: Context) = send(context, intent(context, DISCONNECT))
+
+        fun apply(context: Context) = send(context, intent(context, APPLY))
+
+        fun restore(context: Context) = send(context, intent(context, RESTORE))
+
+        fun boot(context: Context) = send(context, intent(context, BOOT))
+
+        private fun send(context: Context, intent: Intent) {
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (_: IllegalStateException) {
+                context.warped.error.value = R.string.warped_failed
+            } catch (_: SecurityException) {
+                context.warped.error.value =
+                    if (intent.component?.className == WarpProxyService::class.java.name)
+                        R.string.warped_failed
+                    else R.string.vpn_permission_required
+            }
+        }
+    }
+}
+
+class WarpProxyService : Service() {
+    private val controller by lazy { TunnelController(this) }
+
+    override fun onBind(intent: Intent): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        controller.onCreate()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) =
+        controller.onStartCommand(intent, flags, startId)
+
+    override fun onDestroy() {
+        controller.onDestroy()
+        super.onDestroy()
+    }
+}
+
+private class TunnelController(private val owner: Service) : ContextWrapper(owner) {
+    private val vpn = owner as? VpnService
+    private val notificationId = if (vpn == null) 222 else 221
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val requests = MutableStateFlow<VpnStart?>(null)
     private val notice = MutableStateFlow<Pair<String?, Int>?>(null)
     private val network = MutableStateFlow(Uplink(0, Transport.NONE))
     private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
     private val notifications by lazy { getSystemService(NotificationManager::class.java) }
-    private val lastStart by lazy { warped.getSharedPreferences("vpn.start", MODE_PRIVATE) }
+    private val lastStart by lazy {
+        warped.getSharedPreferences(if (vpn == null) "proxy.start" else "vpn.start", MODE_PRIVATE)
+    }
     private val boot by lazy {
         Settings.Global.getInt(contentResolver, Settings.Global.BOOT_COUNT, -1)
     }
@@ -87,9 +172,8 @@ class WarpVpnService : VpnService() {
             }
         }
 
-    override fun onCreate() {
-        super.onCreate()
-        warped.serviceRunning = true
+    fun onCreate() {
+        warped.serviceStarted()
         notifications.createNotificationChannel(
             NotificationChannel(
                 CHANNEL,
@@ -107,10 +191,10 @@ class WarpVpnService : VpnService() {
                 .collect { message ->
                     if (message != null) {
                         notifications.notify(
-                            NOTIFICATION,
+                            notificationId,
                             notification(message.first, message.second),
                         )
-                        WarpTile.refresh(this@WarpVpnService)
+                        WarpTile.refresh(this@TunnelController)
                     }
                 }
         }
@@ -128,7 +212,7 @@ class WarpVpnService : VpnService() {
         }
         scope.launch {
             warped.serviceLock.withLock {
-                val bridge = TunBridge(this@WarpVpnService)
+                val bridge = vpn?.let(::TunBridge)
                 try {
                     val repository = warped.repository
                     repository.read()
@@ -142,22 +226,29 @@ class WarpVpnService : VpnService() {
                         .distinctUntilChangedBy { (attempt, route) ->
                             attempt to route.connectionKey()
                         }
-                        .collectLatest { (number, route) -> serve(bridge, route, number) }
+                        .collectLatest { (number, route) ->
+                            if ((route.proxyPort == null) != (vpn != null)) {
+                                bridge?.close()
+                                owner.stopSelf()
+                            } else {
+                                serve(bridge, route, number)
+                            }
+                        }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     currentCoroutineContext().ensureActive()
                     failed(R.string.warped_load_failed)
-                    stopSelf()
+                    owner.stopSelf()
                 } finally {
-                    bridge.close()
+                    bridge?.close()
                     if (warped.status.value.phase != Phase.FAILED) warped.report(VpnStatus())
                 }
             }
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val current =
             network.value.id.takeIf { it != 0L } ?: connectivity.activeNetwork?.networkHandle ?: 0L
         val request =
@@ -170,7 +261,8 @@ class WarpVpnService : VpnService() {
                 APPLY,
                 RESTORE -> Request.Auto
                 BOOT -> Request.Boot
-                SERVICE_INTERFACE -> Request.Default
+                VpnService.SERVICE_INTERFACE ->
+                    if (vpn != null) Request.Default else return ignoreStart(startId)
                 else -> return ignoreStart(startId)
             }
         val previous =
@@ -185,17 +277,20 @@ class WarpVpnService : VpnService() {
                 request,
                 boot,
                 startId,
-                redelivery = flags and START_FLAG_REDELIVERY != 0,
+                redelivery = flags and Service.START_FLAG_REDELIVERY != 0,
                 restore = intent.action == RESTORE,
             ) ?: return ignoreStart(startId)
-        if (prepare(this) != null) {
+        if (vpn != null && VpnService.prepare(vpn) != null) {
             failed(R.string.vpn_permission_required)
             return ignoreStart(startId)
         }
         val next = requests.value.next(command, startId, warped.status.value.phase)
         if (next.attempt == startId) {
             notice.value = null
-            startForeground(NOTIFICATION, notification(null, R.string.tunnel_state_starting))
+            owner.startForeground(
+                notificationId,
+                notification(null, R.string.tunnel_state_starting),
+            )
             if (command is Request.Manual) {
                 warped.report(VpnStatus(command.profileId, Phase.STARTING))
             }
@@ -211,31 +306,32 @@ class WarpVpnService : VpnService() {
             }
         }
         requests.value = next
-        return START_REDELIVER_INTENT
+        return Service.START_REDELIVER_INTENT
     }
 
     private fun ignoreStart(startId: Int): Int {
-        stopSelfResult(startId)
-        return START_NOT_STICKY
+        owner.stopSelfResult(startId)
+        return Service.START_NOT_STICKY
     }
 
     private fun finishAttempt(number: Int) {
         val latest = requests.value ?: return
-        if (latest.attempt == number) stopSelfResult(latest.startId)
+        if (latest.attempt == number) owner.stopSelfResult(latest.startId)
     }
 
-    private suspend fun serve(bridge: TunBridge, route: Route, number: Int) {
+    private suspend fun serve(bridge: TunBridge?, route: Route, number: Int) {
         val profile = route.profile
         try {
             currentCoroutineContext().ensureActive()
             if (profile == null) {
                 if (route.blockOutside) {
-                    bridge.establish(
-                        getString(R.string.app_name),
-                        emptyList(),
-                        route,
-                    )
-                } else bridge.close()
+                    checkNotNull(bridge)
+                        .establish(
+                            getString(R.string.app_name),
+                            emptyList(),
+                            route,
+                        )
+                } else bridge?.close()
                 currentCoroutineContext().ensureActive()
                 warped.report(VpnStatus())
                 if (!route.blockOutside && !route.monitor) {
@@ -248,7 +344,7 @@ class WarpVpnService : VpnService() {
                 return
             }
             warped.error.value = null
-            bridge.establish(profile.name, profile.dnsAddresses(), route)
+            bridge?.establish(profile.name, profile.dnsAddresses(), route)
             currentCoroutineContext().ensureActive()
             if (route.missingServer) throw TunnelFailure(R.string.warped_select_server)
             if (route.uplink.type == Transport.NONE) {
@@ -277,7 +373,9 @@ class WarpVpnService : VpnService() {
                         last = status.phase
                         val label =
                             when (status.phase) {
-                                Phase.CONNECTED -> R.string.tunnel_state_connected
+                                Phase.CONNECTED ->
+                                    if (vpn == null) R.string.warped_socks_running
+                                    else R.string.tunnel_state_connected
                                 Phase.RECONNECTING -> R.string.warped_reconnecting
                                 else -> R.string.tunnel_state_starting
                             }
@@ -303,15 +401,15 @@ class WarpVpnService : VpnService() {
         }
     }
 
-    private suspend fun handleFailure(bridge: TunBridge, route: Route, label: Int, number: Int) {
+    private suspend fun handleFailure(bridge: TunBridge?, route: Route, label: Int, number: Int) {
         currentCoroutineContext().ensureActive()
         if (route.blockOutside) {
             try {
-                bridge.ensureBlocked()
+                checkNotNull(bridge).ensureBlocked()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {}
-        } else bridge.close()
+        } else bridge?.close()
         currentCoroutineContext().ensureActive()
         if (route.blockOutside) warped.log.addForProfile("BLOCKED", route.profile)
         failed(label, route.profile)
@@ -370,7 +468,7 @@ class WarpVpnService : VpnService() {
                 PendingIntent.getService(
                     this,
                     1,
-                    intent(this, DISCONNECT),
+                    Intent(this, owner.javaClass).setAction(DISCONNECT),
                     PendingIntent.FLAG_IMMUTABLE,
                 )
             builder.addAction(R.drawable.warped_notification, getString(R.string.stop), stop)
@@ -378,57 +476,21 @@ class WarpVpnService : VpnService() {
         return builder.build()
     }
 
-    override fun onRevoke() {
+    fun onRevoke() {
         warped.log.addForProfile("REVOKED", reportedProfile())
         scope.cancel()
         lastStart.edit { clear() }
         warped.error.value = R.string.vpn_permission_required
         if (warped.status.value.phase == Phase.IDLE) WarpWidget.refresh(this)
         else warped.report(VpnStatus())
-        stopSelf()
+        owner.stopSelf()
     }
 
-    override fun onDestroy() {
-        warped.serviceRunning = false
+    fun onDestroy() {
+        warped.serviceStopped()
         scope.cancel()
         connectivity.unregisterNetworkCallback(callback)
         if (Build.VERSION.SDK_INT < 31) connectivity.unregisterNetworkCallback(legacyDefault)
-        super.onDestroy()
-    }
-
-    companion object {
-        private const val NOTIFICATION = 221
-        private const val CHANNEL = "warped.vpn"
-        private const val CONNECT = "org.openwarpkit.warped.CONNECT"
-        private const val DISCONNECT = "org.openwarpkit.warped.DISCONNECT"
-        private const val APPLY = "org.openwarpkit.warped.APPLY"
-        private const val RESTORE = "org.openwarpkit.warped.RESTORE"
-        private const val BOOT = "org.openwarpkit.warped.BOOT"
-        private const val ID = "profileId"
-
-        private fun intent(context: Context, action: String) =
-            Intent(context, WarpVpnService::class.java).setAction(action)
-
-        fun connect(context: Context, id: String? = null) =
-            send(context, intent(context, CONNECT).putExtra(ID, id))
-
-        fun disconnect(context: Context) = send(context, intent(context, DISCONNECT))
-
-        fun apply(context: Context) = send(context, intent(context, APPLY))
-
-        fun restore(context: Context) = send(context, intent(context, RESTORE))
-
-        fun boot(context: Context) = send(context, intent(context, BOOT))
-
-        private fun send(context: Context, intent: Intent) {
-            try {
-                ContextCompat.startForegroundService(context, intent)
-            } catch (_: IllegalStateException) {
-                context.warped.error.value = R.string.warped_failed
-            } catch (_: SecurityException) {
-                context.warped.error.value = R.string.vpn_permission_required
-            }
-        }
     }
 }
 

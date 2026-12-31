@@ -130,6 +130,7 @@ internal data class Route(
     val monitor: Boolean,
     val includedApps: Set<String>? = null,
     val entries: EntryPlan = EntryPlan(),
+    val proxyPort: Int? = null,
 ) {
     val missingServer: Boolean
         get() = profile?.handshake == Handshake.SUBSCRIPTION && server == null
@@ -173,10 +174,14 @@ internal fun WarpData.route(request: Request, network: Uplink): Route {
         profile,
         profile?.let(::server)?.copy(name = ""),
         network,
-        if (settings.splitMode == SplitMode.BYPASS) settings.excludedApps else emptySet(),
+        if (!settings.proxyMode && settings.splitMode == SplitMode.BYPASS) settings.excludedApps
+        else emptySet(),
         settings.killSwitch,
         settings.autoConnect,
-        settings.includedApps.takeIf { settings.splitMode == SplitMode.INCLUDE },
+        settings.includedApps.takeIf {
+            !settings.proxyMode && settings.splitMode == SplitMode.INCLUDE
+        },
         profile?.let { entryPlan(it) } ?: EntryPlan(),
+        settings.proxyPort.takeIf { settings.proxyMode },
     )
 }

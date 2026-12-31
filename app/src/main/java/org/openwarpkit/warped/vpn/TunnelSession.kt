@@ -199,7 +199,7 @@ private class WifiRecovery(private val clock: TimeSource) {
 
 internal class TunnelSession(
     private val route: Route,
-    private val bridge: TunnelForwarder,
+    private val bridge: TunnelForwarder?,
     private val base: File,
     private val libraries: String,
     private val engine: AetherEngine = AetherEngine(),
@@ -213,6 +213,10 @@ internal class TunnelSession(
     private val log: ConnectionLog? = null,
     private val report: (VpnStatus) -> Unit,
 ) {
+    init {
+        require((route.proxyPort == null) == (bridge != null))
+    }
+
     private val profile = checkNotNull(route.profile)
     private var connectedGateway: String? = null
 
@@ -240,7 +244,7 @@ internal class TunnelSession(
             event("RECONNECTING")
             report(VpnStatus(profile.id, Phase.RECONNECTING))
             currentCoroutineContext().ensureActive()
-            bridge.prepareReconnect()
+            bridge?.prepareReconnect()
             pause(wait)
             if (recovery != null) {
                 currentCoroutineContext().ensureActive()
@@ -314,7 +318,14 @@ internal class TunnelSession(
 
             currentCoroutineContext().ensureActive()
             val loopback = InetAddress.getByName("127.0.0.1")
-            val port = ServerSocket(0, 1, loopback).use { it.localPort }
+            val port =
+                try {
+                    ServerSocket(route.proxyPort ?: 0, 1, loopback).use { it.localPort }
+                } catch (failure: IOException) {
+                    if (route.proxyPort != null)
+                        throw TunnelFailure(R.string.warped_socks_bind_failed)
+                    throw failure
+                }
             val udpHandoff =
                 helper.udpHandoff && (proxyActive || (url != null && chain.permanentPort != null))
             val primary = profile.initialHandshakeGateway(udpHandoff, connectedGateway)
@@ -343,6 +354,8 @@ internal class TunnelSession(
                 }
                 if (snapshot.state == EngineState.FAILED) {
                     event(snapshot.error ?: "CORE_FAILED")
+                    if (route.proxyPort != null && snapshot.error == "CORE_SOCKS")
+                        throw TunnelFailure(R.string.warped_socks_bind_failed)
                 } else if (snapshot.event != null) {
                     if (snapshot.event != "DNS_FAILED" || !dnsFailureReported) {
                         event(progress.observe(snapshot.event))
@@ -429,14 +442,16 @@ internal class TunnelSession(
                             )
                                 event("ENTRY_RELEASED")
                             currentCoroutineContext().ensureActive()
-                            event("FORWARDING")
-                            try {
-                                tunnelOperation { bridge.forward(port) }
-                            } catch (e: CancellationException) {
-                                throw e
-                            } catch (e: Exception) {
-                                event("VPN_START_FAILED")
-                                throw e
+                            if (bridge != null) {
+                                event("FORWARDING")
+                                try {
+                                    tunnelOperation { bridge.forward(port) }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    event("VPN_START_FAILED")
+                                    throw e
+                                }
                             }
                             currentCoroutineContext().ensureActive()
                             forwarding = true
@@ -457,7 +472,9 @@ internal class TunnelSession(
                                 }
                             }
                         }
-                        val (sent, received) = tunnelOperation { bridge.counters() }
+                        val (sent, received) =
+                            if (bridge == null) snapshot.uploaded to snapshot.downloaded
+                            else tunnelOperation { bridge.counters() }
                         currentCoroutineContext().ensureActive()
                         val exit = location.get()
                         if (exit == ExitLocation.Unavailable && !exitFailureReported) {
@@ -500,7 +517,7 @@ internal class TunnelSession(
                 }
             }
 
-            cleanup { bridge.stopForwarding() }
+            cleanup { bridge?.stopForwarding() }
             if (handle != null) {
                 cleanup { engine.stop(handle) }
                 cleanup { engine.release(handle) }

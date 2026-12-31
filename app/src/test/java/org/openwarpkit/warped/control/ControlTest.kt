@@ -232,6 +232,22 @@ class ControlTest {
     }
 
     @Test
+    fun proxyAutomationCanStartWithoutVpnConsentAndSwitchingBackRequestsIt() {
+        val proxy = WarpSettings(proxyMode = true)
+        val automatic = proxy.copy(autoConnect = true)
+        assertFalse(Approval.Settings(proxy, automatic).required)
+        val vpn = automatic.copy(proxyMode = false)
+        val request = Approval.Settings(automatic, vpn)
+        assertTrue(request.required)
+        assertEquals(vpn, request.applyTo(automatic))
+        var restored = false
+        VpnStartup().restore(automatic, false, MutableStateFlow(null), { error("VPN consent") }) {
+            restored = true
+        }
+        assertTrue(restored)
+    }
+
+    @Test
     fun startupLeavesExistingErrorsAndInactiveConfigurationsAlone() {
         val previous = MutableStateFlow<Int?>(R.string.warped_load_failed)
         VpnStartup().restore(WarpSettings(killSwitch = true), false, previous, { false }) {
