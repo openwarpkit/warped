@@ -1,6 +1,9 @@
 import re
 import struct
+import tempfile
 import unittest
+import zipfile
+from pathlib import Path
 from unittest.mock import patch
 
 import android_release as release
@@ -31,6 +34,16 @@ class AndroidReleaseTest(unittest.TestCase):
         self.assertIn("/commit/" + "a" * 40, body)
 
     @patch("android_release.git")
+    def test_prepared_notes_override_the_tag_body_and_keep_the_commit_list(self, git):
+        git.side_effect = ["v0.1\nv0.2\nv0.3", "c" * 40 + " feat(android): update presets"]
+        prepared = (release.ROOT / "docs/releases/0.3.md").read_text("utf-8").strip()
+        body = release.release_notes("0.3", "a" * 40, "tag body")
+        self.assertIn("v0.2..HEAD", git.call_args.args)
+        self.assertIn(prepared, body)
+        self.assertNotIn("tag body", body)
+        self.assertEqual(body.count("## Commits / Коммиты"), 1)
+
+    @patch("android_release.git")
     def test_later_releases_keep_author_notes_without_duplicate_headings(self, git):
         git.side_effect = ["v0.1\nv0.2\nv0.10\nv1.0", "c" * 40 + " fix(vpn): test"]
         supplied = "Upstream core / Версия ядра: initial\n\nTest\n\n## Commits / Коммиты\nold"
@@ -47,6 +60,36 @@ class AndroidReleaseTest(unittest.TestCase):
         body = release.release_notes("1.234.567", "a" * 40, "")
         self.assertIn("android-v0.2..HEAD", git.call_args.args)
         self.assertIn("/commit/" + "d" * 40, body)
+
+    @patch("android_release.subprocess.check_output")
+    @patch("android_release.git")
+    def test_both_lists_come_from_one_revision_and_match_the_apk(self, git, fetch):
+        revision = "a" * 40
+        git.side_effect = ["100644 blob abc", "20", "100644 blob def", "30"]
+        snapshot = [b"<b 0xab>\n<b 0xcd>\n", b"a.test\r\nb.test\r\n"]
+        fetch.side_effect = snapshot
+        with tempfile.TemporaryDirectory() as folder:
+            resources = Path(folder)
+            release.embed_presets(revision, resources)
+            for call, name in zip(fetch.call_args_list, release.PRESETS, strict=True):
+                self.assertEqual(call.args[0][-1], revision + ":" + name)
+            apk = resources / "example.apk"
+            with zipfile.ZipFile(apk, "w") as archive:
+                for name, data in zip(release.PRESETS, snapshot, strict=True):
+                    archive.writestr("warped-" + name, data)
+            release.check_presets(apk, resources)
+            (resources / "warped-domains.txt").write_bytes(b"other.test\nnew.test\n")
+            with self.assertRaises(ValueError):
+                release.check_presets(apk, resources)
+
+    @patch("android_release.subprocess.check_output", return_value=b"a\nb\n")
+    @patch("android_release.git", side_effect=["100644 blob abc", "4", "120000 blob bad"])
+    def test_invalid_snapshot_does_not_replace_either_file(self, git, fetch):
+        with tempfile.TemporaryDirectory() as folder:
+            dest = Path(folder)
+            with self.assertRaises(ValueError):
+                release.embed_presets("b" * 40, dest)
+            self.assertFalse(list(dest.iterdir()))
 
     def test_github_avatar_is_a_square_rgba_png(self):
         with (release.ROOT / "assets/brand/warped-meteor-github.png").open("rb") as avatar:

@@ -11,6 +11,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
+PRESETS = ("i1.txt", "domains.txt")
+RESOURCES = ROOT / "app/src/main/resources"
 ELF = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
 PACKAGE = "org.openwarpkit.warped"
 REPO = "https://github.com/openwarpkit/warped"
@@ -95,6 +97,31 @@ def sdk_command(name):
     return [str(tools / (name + (".exe" if os.name == "nt" else "")))]
 
 
+def embed_presets(revision, output):
+    check(re.fullmatch("[0-9a-f]{40}", revision or ""), "Invalid files commit")
+    snapshot = {}
+    for name in PRESETS:
+        ref = f"{revision}:{name}"
+        check(git("ls-tree", revision, "--", name).startswith("100644 blob "), name)
+        check(0 < int(git("cat-file", "-s", ref)) <= 512 * 1024, f"Invalid size: {name}")
+        contents = subprocess.check_output(["git", "cat-file", "blob", ref], cwd=ROOT)
+        rows = {row.strip() for row in contents.decode("utf-8-sig").splitlines() if row.strip()}
+        check(2 <= len(rows) <= 4096, f"Invalid list: {name}")
+        snapshot["warped-" + name] = contents
+    output.mkdir(parents=True, exist_ok=True)
+    for name, contents in snapshot.items():
+        (output / name).write_bytes(contents)
+        print(f"{name} {hashlib.sha256(contents).hexdigest()}")
+
+
+def check_presets(apk, resources):
+    with zipfile.ZipFile(apk) as archive:
+        for name in PRESETS:
+            entry = "warped-" + name
+            check(archive.read(entry) == (resources / entry).read_bytes(),
+                  f"{apk.name}: mismatched {entry}")
+
+
 def validate(apk, abi, version, code, signed):
     info = run(*sdk_command("aapt2"), "dump", "badging", apk)
     for token in (f"package: name='{PACKAGE}'", f"versionName='{version}'",
@@ -147,6 +174,7 @@ def collect(src, out, version, code):
         path = src / entry["outputFile"]
         check(path.resolve().parent == src.resolve(), "Invalid APK path")
         validate(path, abi, version, code, False)
+        check_presets(path, RESOURCES)
         files[abi] = path
     check(len(files) == 4, "Expected all three ABIs and universal")
     out.mkdir(parents=True, exist_ok=True)
@@ -195,12 +223,16 @@ def sign(src, out, version, code, keystore):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["resolve", "notes", "collect", "sign"])
+    parser.add_argument("action", choices=["resolve", "notes", "presets", "collect", "sign"])
     parser.add_argument("--tag")
+    parser.add_argument("--revision")
     parser.add_argument("--input", type=Path)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--keystore", type=Path)
     args = parser.parse_args()
+    if args.action == "presets":
+        embed_presets(args.revision, args.output or RESOURCES)
+        return
     meta = resolve(args.tag)
     v, code = meta["version"], meta["code"]
     if args.action == "resolve":

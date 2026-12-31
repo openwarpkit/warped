@@ -1,8 +1,8 @@
 name: Android release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v[0-9]*", "android-v[0-9]*"]
   workflow_dispatch:
 
 permissions: {}
@@ -21,7 +21,7 @@ jobs:
     if: >-
       github.repository == 'openwarpkit/warped' &&
       ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
-       (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft))
+       (github.event_name == 'push' && github.ref_type == 'tag'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -38,14 +38,15 @@ jobs:
       - id: meta
         name: Check release commit and version
         env:
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
         run: |
           git merge-base --is-ancestor HEAD origin/main
-          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             test "$GITHUB_REF" = "refs/tags/$TAG"
             test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)"
           fi
-          python3 -B -m unittest discover -s scripts -p 'test_android_release.py'
+          python3 -B -m unittest discover -s scripts -p 'test_*.py'
+          bash scripts/test_publish_android.sh
           python3 -I scripts/android_release.py resolve --tag "$TAG" >> "$GITHUB_OUTPUT"
 
   native:
@@ -78,7 +79,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: native
         with:
-          key: native-v2-${{ runner.os }}-${{ env.ABI }}-${{ env.RUST }}-${{ env.NDK }}-${{ needs.source.outputs.core }}-${{ hashFiles('native/*.py', 'native/*.cmake') }}
+          key: native-v2-${{ runner.os }}-${{ env.ABI }}-${{ env.RUST }}-${{ env.NDK }}-${{ needs.source.outputs.core }}-${{ hashFiles('native/*.py', 'native/*.cmake', 'native/*.patch') }}
           path: |
             native/build/jniLibs
             native/build/receipts
@@ -164,6 +165,12 @@ jobs:
         run: |
           python3 -B native/prepare.py --check-only
           python3 -B native/helpers.py --check-only
+      - name: Embed I1 and domains from the same files commit
+        run: |
+          git fetch --no-tags --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" refs/heads/files
+          revision=$(git rev-parse --verify 'FETCH_HEAD^{commit}')
+          python3 -I scripts/android_release.py presets --revision "$revision"
+          echo "Preset snapshot [$revision]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$revision)" >> "$GITHUB_STEP_SUMMARY"
       - name: Test, lint and package four APKs
         run: |
           ./gradlew --no-daemon --max-workers=3 -PwarpedNative=true -PwarpedSplitApks=true \
@@ -227,7 +234,7 @@ jobs:
         working-directory: dist
         run: sha256sum --check --strict SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: github.event_name == 'release'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         with:
           name: warped-${{ env.VERSION }}
           path: dist/*
@@ -236,7 +243,7 @@ jobs:
           retention-days: 7
 
   publish:
-    if: github.event_name == 'release'
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: [source, sign]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -262,31 +269,17 @@ jobs:
         with:
           subject-path: dist/*
           create-storage-record: false
-      - name: Attach files to the published release
+      - name: Create release from prepared notes and publish verified APKs
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_ID: ${{ github.event.release.id }}
-          TAG: ${{ github.event.release.tag_name }}
+          TAG: ${{ github.ref_name }}
         run: |
-          tag="$TAG"
-          endpoint="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
-          test "$(gh api "$endpoint" --jq .tag_name)" = "$tag"
-          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)" = "$(git rev-parse HEAD)"
-          gh api "$endpoint" --jq '.body // ""' > "$RUNNER_TEMP/original.md"
-          python3 -I scripts/android_release.py notes --tag "$tag" \
-            --input "$RUNNER_TEMP/original.md" > "$RUNNER_TEMP/notes.md"
-          for path in dist/*; do
-            file=$(basename "$path")
-            digest=$(gh api "$endpoint" --jq ".assets[] | select(.name == \"$file\") | .digest")
-            if [[ -z "$digest" ]]; then
-              gh release upload "$tag" "$path"
-            else
-              test "$digest" = "sha256:$(sha256sum "$path" | cut -d ' ' -f1)"
-            fi
-          done
-          gh release edit "$tag" --notes-file "$RUNNER_TEMP/notes.md"
-          gh api "$endpoint" --jq '.assets[] | [.name, .digest] | @tsv' > "$RUNNER_TEMP/assets.tsv"
-          for path in dist/*; do
-            printf -v expected '%s\tsha256:%s' "$(basename "$path")" "$(sha256sum "$path" | cut -d ' ' -f1)"
-            grep -Fxq "$expected" "$RUNNER_TEMP/assets.tsv"
-          done
+          test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$(git rev-parse HEAD)"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$(git rev-parse HEAD)"
+          note="$RUNNER_TEMP/tag-body.md"
+          : > "$note"
+          if [[ "$(git cat-file -t "refs/tags/$TAG")" = tag ]]; then
+            git tag -l --format='%(contents:body)' "$TAG" > "$note"
+          fi
+          python3 -I scripts/android_release.py notes --tag "$TAG" --input "$note" > "$RUNNER_TEMP/notes.md"
+          bash scripts/publish_android.sh "$RUNNER_TEMP/notes.md"
