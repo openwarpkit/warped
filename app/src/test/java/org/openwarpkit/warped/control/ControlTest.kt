@@ -61,7 +61,7 @@ class ControlTest {
         report(VpnStatus())
         report(VpnStatus(second.id, Phase.STARTING))
         report(VpnStatus())
-        assertEquals(widget, tile)
+        assertEquals(widget.toMutableList().apply { add(3, Phase.RECONNECTING) }, tile)
         assertEquals(
             listOf(
                 Phase.STARTING,
@@ -75,6 +75,75 @@ class ControlTest {
             ),
             widget,
         )
+    }
+
+    @Test
+    fun tileUsesTheActiveProfileAndOnlyAvailableExitDetails() {
+        val state = VpnStatus(second.id, Phase.CONNECTED)
+        fun label(country: String?, colo: String?) =
+            state.copy(exit = ExitLocation.Known("", country, colo)).tileStatus().label(data)
+
+        assertEquals(TileLabel("second", "🇩🇪 · FRA"), label("DE", "FRA"))
+        assertEquals(TileLabel("second", "🇩🇪"), label("DE", null))
+        assertEquals(TileLabel("second", "FRA"), label(null, "FRA"))
+        assertEquals(TileLabel("second"), label(null, null))
+        assertEquals(
+            TileLabel("second"),
+            state.copy(exit = ExitLocation.Unavailable).tileStatus().label(data),
+        )
+        assertEquals(
+            TileLabel("second"),
+            state.copy(phase = Phase.STARTING).tileStatus().label(data),
+        )
+        val located = state.copy(exit = ExitLocation.Known("", "DE", "FRA"))
+        val renamed = data.copy(profiles = listOf(second.copy(name = "WARP")))
+        assertEquals(TileLabel("WARP", "🇩🇪 · FRA"), located.tileStatus().label(renamed))
+        assertEquals(
+            TileLabel("second"),
+            located.copy(phase = Phase.RECONNECTING).tileStatus().label(data),
+        )
+        assertNull(located.tileStatus().label(null))
+        assertNull(located.tileStatus().label(WarpData()))
+        assertNull(located.copy(phase = Phase.FAILED).tileStatus().label(data))
+        assertNull(located.copy(phase = Phase.IDLE).tileStatus().label(data))
+    }
+
+    @Test
+    fun tileRefreshesWhenExitDetailsArriveWithoutRefreshingForTrafficOrIpChanges() {
+        val connected = VpnStatus(first.id, Phase.CONNECTED)
+        val status = MutableStateFlow(connected)
+        val labels = mutableListOf<TileLabel?>()
+        var widgets = 0
+        fun report(next: VpnStatus) {
+            status.publish(
+                next,
+                { labels.add(status.value.tileStatus().label(data)) },
+                { widgets++ },
+            )
+        }
+        val exit = ExitLocation.Known("", "DE")
+        report(connected.copy(exit = exit))
+        report(connected.copy(exit = exit.copy(colo = "FRA")))
+        report(
+            connected.copy(
+                uploaded = 55,
+                downloaded = 88,
+                connectedSeconds = 11,
+                exit = exit.copy(address = "192.0.2.1", colo = "FRA"),
+            ),
+        )
+        report(connected.copy(exit = ExitLocation.Known("", "NL", "AMS")))
+        report(connected.copy(id = second.id))
+        assertEquals(
+            listOf(
+                TileLabel("first", "🇩🇪"),
+                TileLabel("first", "🇩🇪 · FRA"),
+                TileLabel("first", "🇳🇱 · AMS"),
+                TileLabel("second"),
+            ),
+            labels,
+        )
+        assertEquals(0, widgets)
     }
 
     @Test

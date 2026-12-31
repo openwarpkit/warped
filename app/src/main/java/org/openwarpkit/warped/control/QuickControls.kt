@@ -19,11 +19,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.openwarpkit.warped.MainActivity
 import org.openwarpkit.warped.R
+import org.openwarpkit.warped.VpnStatus
+import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Handshake
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.storage.WarpData
@@ -178,6 +181,32 @@ class WarpWidget : AppWidgetProvider() {
     }
 }
 
+internal data class TileLabel(val name: String, val subtitle: String? = null)
+
+internal data class TileStatus(
+    val phase: Phase,
+    val profileId: String?,
+    val country: String?,
+    val colo: String?,
+) {
+    fun label(data: WarpData?): TileLabel? {
+        val name = data?.profiles?.find { it.id == profileId }?.name ?: return null
+        val flag =
+            country
+                ?.takeIf { code -> code.length == 2 && code.all { it in 'A'..'Z' } }
+                ?.let { code ->
+                    buildString { code.forEach { appendCodePoint(0x1f1e6 + (it - 'A')) } }
+                }
+        val details = listOfNotNull(flag, colo?.takeIf { it.isNotBlank() }).joinToString(" · ")
+        return TileLabel(name, details.ifEmpty { null })
+    }
+}
+
+internal fun VpnStatus.tileStatus(): TileStatus {
+    val location = if (phase == Phase.CONNECTED) exit as? ExitLocation.Known else null
+    return TileStatus(phase, id.takeIf { phase.isRunning }, location?.country, location?.colo)
+}
+
 class WarpTile : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var click: Job? = null
@@ -193,7 +222,12 @@ class WarpTile : TileService() {
         super.onStartListening()
         listening?.cancel()
         listening = scope.launch {
-            warped.status.map { it.phase }.distinctUntilChanged().collect { render() }
+            val statuses = warped.status.map { it.tileStatus() }.distinctUntilChanged()
+            combine(statuses, warped.repository.data) { status, data ->
+                    status.phase to status.label(data)
+                }
+                .distinctUntilChanged()
+                .collect { (phase, text) -> render(phase, text) }
         }
     }
 
@@ -203,9 +237,14 @@ class WarpTile : TileService() {
         super.onStopListening()
     }
 
-    private fun render() {
+    private fun render(phase: Phase, profileLabel: TileLabel?) {
+        val enabled = phase.isRunning && hasVpnConsent()
+        val profile = profileLabel?.takeIf { enabled }
         qsTile?.apply {
-            state = if (active && hasVpnConsent()) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            state = if (enabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            label = profile?.name ?: getString(R.string.app_name)
+            subtitle = profile?.subtitle
+            contentDescription = listOfNotNull(label, subtitle).joinToString("\n")
             updateTile()
         }
     }

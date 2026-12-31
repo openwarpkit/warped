@@ -15,6 +15,7 @@ import org.openwarpkit.warped.control.SubscriptionRefresh
 import org.openwarpkit.warped.control.SubscriptionSchedule
 import org.openwarpkit.warped.control.WarpTile
 import org.openwarpkit.warped.control.WarpWidget
+import org.openwarpkit.warped.control.tileStatus
 import org.openwarpkit.warped.model.ExitLocation
 import org.openwarpkit.warped.model.Phase
 import org.openwarpkit.warped.storage.NoticeDismissals
@@ -34,10 +35,9 @@ internal inline fun MutableStateFlow<VpnStatus>.publish(
     refreshTile: () -> Unit,
     refreshWidget: () -> Unit,
 ) {
-    val before = getAndUpdate { next }.phase
-    if (before == next.phase) return
-    refreshTile()
-    refreshWidget()
+    val before = getAndUpdate { next }
+    if (before.tileStatus() != next.tileStatus()) refreshTile()
+    if (before.phase != next.phase) refreshWidget()
 }
 
 open class WarpedApplication : Application() {
